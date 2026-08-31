@@ -1,1 +1,9 @@
-//! Placeholder: implemented from M1 onwards (see _PLAN.md §2).
+//! The consolier TUI. All data comes from the engine (`consolier-core`); this
+//! crate only renders and routes input.
+
+mod app;
+mod data;
+mod screens;
+mod theme;
+
+pub use app::run_tui;

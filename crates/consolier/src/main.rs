@@ -12,8 +12,14 @@ use tokio_util::sync::CancellationToken;
     about = "A declarative operations console for the terminal"
 )]
 struct Cli {
+    /// Deck directory for the TUI (when no subcommand is given).
+    #[arg(long, default_value = ".")]
+    deck: PathBuf,
+    /// Profile for the TUI (when no subcommand is given).
+    #[arg(long)]
+    profile: Option<String>,
     #[command(subcommand)]
-    cmd: Cmd,
+    cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
@@ -76,7 +82,11 @@ fn main() -> ExitCode {
 }
 
 fn run() -> anyhow::Result<ExitCode> {
-    match Cli::parse().cmd {
+    let cli = Cli::parse();
+    let Some(cmd) = cli.cmd else {
+        return tokio_main(cmd_tui(cli.deck, cli.profile));
+    };
+    match cmd {
         Cmd::Validate { deck, profile } => cmd_validate(&deck, profile.as_deref()),
         Cmd::Schema { out } => {
             for name in consolier::write_schemas(out.as_deref())? {
@@ -253,4 +263,11 @@ fn write_out(path: &PathBuf, text: &str) -> anyhow::Result<()> {
         eprintln!("wrote {}", path.display());
     }
     Ok(())
+}
+
+async fn cmd_tui(deck_dir: PathBuf, profile: Option<String>) -> anyhow::Result<ExitCode> {
+    let (deck, profile) = load_checked(&deck_dir, profile.as_deref())?;
+    let registry = consolier_connectors::builtin_registry();
+    consolier_tui::run_tui(deck, profile, registry).await?;
+    Ok(ExitCode::SUCCESS)
 }

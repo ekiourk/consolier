@@ -1,0 +1,160 @@
+use consolier_spec::Deck;
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::layout::{Constraint, Layout};
+use ratatui::text::Line;
+use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
+
+use crate::app::Nav;
+use crate::theme;
+
+#[derive(Clone)]
+enum Entry {
+    Section {
+        name: String,
+    },
+    View {
+        name: String,
+        doc: Option<String>,
+    },
+    Procedure {
+        name: String,
+        doc: Option<String>,
+        destructive: bool,
+    },
+}
+
+pub struct HomeScreen {
+    deck_name: String,
+    entries: Vec<Entry>,
+    state: ListState,
+}
+
+impl HomeScreen {
+    pub fn new(deck: &Deck) -> Self {
+        let mut entries = Vec::new();
+        for ls in &deck.sections {
+            let s = &ls.section;
+            entries.push(Entry::Section {
+                name: s.section.clone(),
+            });
+            for v in &s.views {
+                entries.push(Entry::View {
+                    name: v.name.clone(),
+                    doc: v.doc.clone(),
+                });
+            }
+            for p in &s.procedures {
+                entries.push(Entry::Procedure {
+                    name: p.name.clone(),
+                    doc: p.doc.clone(),
+                    destructive: p.destructive,
+                });
+            }
+        }
+        let mut state = ListState::default();
+        state.select(
+            entries
+                .iter()
+                .position(|e| !matches!(e, Entry::Section { .. })),
+        );
+        HomeScreen {
+            deck_name: deck.meta.name.clone(),
+            entries,
+            state,
+        }
+    }
+
+    fn selected(&self) -> Option<&Entry> {
+        self.state.selected().and_then(|i| self.entries.get(i))
+    }
+
+    fn move_selection(&mut self, delta: i64) {
+        let len = self.entries.len() as i64;
+        if len == 0 {
+            return;
+        }
+        let mut i = self.state.selected().unwrap_or(0) as i64;
+        loop {
+            i = (i + delta).rem_euclid(len);
+            if !matches!(self.entries[i as usize], Entry::Section { .. }) {
+                break;
+            }
+        }
+        self.state.select(Some(i as usize));
+    }
+
+    pub fn on_key(&mut self, key: KeyEvent) -> Nav {
+        match key.code {
+            KeyCode::Char('q') | KeyCode::Esc => Nav::Quit,
+            KeyCode::Down | KeyCode::Char('j') => {
+                self.move_selection(1);
+                Nav::None
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.move_selection(-1);
+                Nav::None
+            }
+            KeyCode::Enter => match self.selected() {
+                Some(Entry::View { name, .. }) => Nav::OpenView(name.clone()),
+                Some(Entry::Procedure { name, .. }) => Nav::OpenForm {
+                    procedure: name.clone(),
+                    prefill: Default::default(),
+                },
+                _ => Nav::None,
+            },
+            _ => Nav::None,
+        }
+    }
+
+    pub fn render(&mut self, frame: &mut Frame) {
+        let [main, bar] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
+        let [left, right] =
+            Layout::horizontal([Constraint::Percentage(45), Constraint::Fill(1)]).areas(main);
+
+        let items: Vec<ListItem> = self
+            .entries
+            .iter()
+            .map(|e| match e {
+                Entry::Section { name } => {
+                    ListItem::new(Line::styled(name.clone(), theme::title_style()))
+                }
+                Entry::View { name, .. } => ListItem::new(format!("  ◨ {name}")),
+                Entry::Procedure {
+                    name, destructive, ..
+                } => {
+                    let glyph = if *destructive { "⚠" } else { "▸" };
+                    ListItem::new(format!("  {glyph} {name}"))
+                }
+            })
+            .collect();
+        let list = List::new(items)
+            .block(Block::bordered().title(format!(" {} ", self.deck_name)))
+            .highlight_style(theme::selected_style());
+        frame.render_stateful_widget(list, left, &mut self.state);
+
+        let doc = match self.selected() {
+            Some(Entry::View { name, doc }) => {
+                format!("view: {name}\n\n{}", doc.as_deref().unwrap_or(""))
+            }
+            Some(Entry::Procedure {
+                name,
+                doc,
+                destructive,
+            }) => format!(
+                "procedure: {name}{}\n\n{}",
+                if *destructive { "  (destructive)" } else { "" },
+                doc.as_deref().unwrap_or("")
+            ),
+            _ => String::new(),
+        };
+        frame.render_widget(
+            Paragraph::new(doc)
+                .wrap(Wrap { trim: false })
+                .block(Block::bordered()),
+            right,
+        );
+        super::hint_bar(frame, bar, " ↑↓/jk move   enter open   q quit");
+    }
+}

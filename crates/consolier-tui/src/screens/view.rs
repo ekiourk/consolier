@@ -1,0 +1,292 @@
+use std::time::Instant;
+
+use consolier_spec::{Direction as SpecDir, LayoutNode, View, Widget};
+use indexmap::IndexMap;
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::widgets::{Block, Cell, Gauge, Paragraph, Row, Table, TableState, Wrap};
+use serde_json::Value;
+
+use crate::app::Nav;
+use crate::data;
+use crate::theme;
+
+pub struct ViewScreen {
+    pub view: View,
+    snapshot: IndexMap<String, Value>,
+    last_refresh: Option<Instant>,
+    fetching: bool,
+    table_state: TableState,
+    /// Raw rows of the first table, for `row` in action params.
+    table_items: Vec<Value>,
+}
+
+impl ViewScreen {
+    pub fn new(view: View) -> Self {
+        let mut table_state = TableState::default();
+        table_state.select(Some(0));
+        ViewScreen {
+            view,
+            snapshot: IndexMap::new(),
+            last_refresh: None,
+            fetching: true,
+            table_state,
+            table_items: Vec::new(),
+        }
+    }
+
+    pub fn set_snapshot(&mut self, data: IndexMap<String, Value>) {
+        self.snapshot = data;
+        self.last_refresh = Some(Instant::now());
+        self.fetching = false;
+    }
+
+    pub fn refresh_due(&mut self, every: std::time::Duration) -> bool {
+        if self.fetching {
+            return false;
+        }
+        let due = self.last_refresh.is_none_or(|t| t.elapsed() >= every);
+        if due {
+            self.fetching = true;
+        }
+        due
+    }
+
+    fn selected(&self) -> usize {
+        self.table_state.selected().unwrap_or(0)
+    }
+
+    fn selected_row(&self) -> Value {
+        self.table_items
+            .get(self.selected())
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+
+    pub fn on_key(&mut self, key: KeyEvent) -> Nav {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => return Nav::Back,
+            KeyCode::Char('r') if self.view.actions.iter().all(|a| a.key != "r") => {
+                self.fetching = true;
+                return Nav::Refresh;
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                let max = self.table_items.len().saturating_sub(1);
+                let i = (self.selected() + 1).min(max);
+                self.table_state.select(Some(i));
+                return Nav::None;
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                self.table_state
+                    .select(Some(self.selected().saturating_sub(1)));
+                return Nav::None;
+            }
+            _ => {}
+        }
+        // View-declared actions: prefill a form with rendered params.
+        if let KeyCode::Char(c) = key.code {
+            let actions = self.view.actions.clone();
+            for action in actions {
+                if action.key == c.to_string() {
+                    let ctx = serde_json::json!({"row": self.selected_row()});
+                    let mut prefill = IndexMap::new();
+                    for (k, v) in &action.params {
+                        let raw = match v {
+                            Value::String(s) => s.clone(),
+                            other => other.to_string(),
+                        };
+                        let rendered = consolier_expr::template_render(&raw, &ctx)
+                            .unwrap_or_else(|e| format!("<template error: {e}>"));
+                        prefill.insert(k.clone(), rendered);
+                    }
+                    return Nav::OpenForm {
+                        procedure: action.run.clone(),
+                        prefill,
+                    };
+                }
+            }
+        }
+        Nav::None
+    }
+
+    pub fn render(&mut self, frame: &mut Frame) {
+        let [main, bar] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
+
+        let layout = self.view.layout.clone();
+        let mut first_table = true;
+        self.render_node(&layout, frame, main, &mut first_table);
+
+        let mut hints = String::from(" esc back   jk move   r refresh");
+        for a in &self.view.actions {
+            hints.push_str(&format!("   {} {}", a.key, a.run));
+        }
+        if self.fetching {
+            hints.push_str("   ⟳ refreshing…");
+        }
+        super::hint_bar(frame, bar, &hints);
+    }
+
+    fn render_node(
+        &mut self,
+        node: &LayoutNode,
+        frame: &mut Frame,
+        area: Rect,
+        first_table: &mut bool,
+    ) {
+        if let Some(widget) = &node.widget {
+            self.render_widget(widget, frame, area, first_table);
+            return;
+        }
+        let constraints: Vec<Constraint> = node
+            .children
+            .iter()
+            .map(|c| size_constraint(c.size.as_deref()))
+            .collect();
+        let dir = match node.direction {
+            Some(SpecDir::Horizontal) => ratatui::layout::Direction::Horizontal,
+            _ => ratatui::layout::Direction::Vertical,
+        };
+        let areas = Layout::new(dir, constraints).split(area);
+        for (child, child_area) in node.children.iter().zip(areas.iter()) {
+            self.render_node(child, frame, *child_area, first_table);
+        }
+    }
+
+    fn render_widget(
+        &mut self,
+        widget: &Widget,
+        frame: &mut Frame,
+        area: Rect,
+        first_table: &mut bool,
+    ) {
+        let selected = self.selected();
+        match widget {
+            Widget::Table {
+                from,
+                columns,
+                highlight,
+                ..
+            } => {
+                let value = data::resolve_from(from, &self.snapshot, selected);
+                let (cols, rows, items) = data::table_rows(&value, columns);
+                let is_focus = *first_table;
+                if is_focus {
+                    self.table_items = items.clone();
+                    *first_table = false;
+                }
+                let header = Row::new(cols.iter().map(|c| Cell::from(c.clone())))
+                    .style(theme::title_style());
+                let rows: Vec<Row> = rows
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, cells)| {
+                        let mut row = Row::new(cells.into_iter().map(Cell::from));
+                        if let Some(h) = highlight
+                            && let Some(item) = items.get(i)
+                            && let Ok(out) = consolier_expr::jq_eval(&h.when, item)
+                            && matches!(out.first(), Some(v) if !v.is_null() && *v != Value::Bool(false))
+                        {
+                            row = row.style(theme::token_style(&h.style));
+                        }
+                        row
+                    })
+                    .collect();
+                let widths = vec![Constraint::Fill(1); cols.len().max(1)];
+                let count = rows.len();
+                let table = Table::new(rows, widths)
+                    .header(header)
+                    .row_highlight_style(theme::selected_style())
+                    .block(Block::bordered().title(format!(" {from} ({count}) ")));
+                if is_focus {
+                    frame.render_stateful_widget(table, area, &mut self.table_state);
+                } else {
+                    frame.render_widget(table, area);
+                }
+            }
+            Widget::Keyvalue { from } => {
+                let value = data::resolve_from(from, &self.snapshot, selected);
+                let rows: Vec<Row> = data::as_pairs(&value)
+                    .into_iter()
+                    .map(|(k, v)| {
+                        Row::new([Cell::from(k).style(theme::title_style()), Cell::from(v)])
+                    })
+                    .collect();
+                let table = Table::new(rows, [Constraint::Percentage(35), Constraint::Fill(1)])
+                    .block(Block::bordered().title(format!(" {from} ")));
+                frame.render_widget(table, area);
+            }
+            Widget::Log { from, .. } => {
+                let value = data::resolve_from(from, &self.snapshot, selected);
+                let lines = data::as_lines(&value);
+                let visible = area.height.saturating_sub(2) as usize;
+                let tail: Vec<_> = lines.iter().rev().take(visible).rev().cloned().collect();
+                frame.render_widget(
+                    Paragraph::new(tail.join("\n")).block(
+                        Block::bordered().title(format!(" {from} ({} lines) ", lines.len())),
+                    ),
+                    area,
+                );
+            }
+            Widget::Text { from, content } | Widget::Markdown { from, content } => {
+                let text = match (from, content) {
+                    (Some(from), _) => {
+                        data::as_lines(&data::resolve_from(from, &self.snapshot, selected))
+                            .join("\n")
+                    }
+                    (None, Some(c)) => c.clone(),
+                    _ => String::new(),
+                };
+                frame.render_widget(
+                    Paragraph::new(text)
+                        .wrap(Wrap { trim: false })
+                        .block(Block::bordered()),
+                    area,
+                );
+            }
+            Widget::Gauge { from, max, label } => {
+                let value = data::resolve_from(from, &self.snapshot, selected);
+                let n = data::as_number(&value).unwrap_or(0.0);
+                let ratio = (n / max.unwrap_or(100.0)).clamp(0.0, 1.0);
+                frame.render_widget(
+                    Gauge::default()
+                        .ratio(ratio)
+                        .label(label.clone().unwrap_or_else(|| format!("{n:.1}")))
+                        .block(Block::bordered().title(format!(" {from} "))),
+                    area,
+                );
+            }
+            Widget::Tree { from } => {
+                let value = data::resolve_from(from, &self.snapshot, selected);
+                let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+                frame.render_widget(
+                    Paragraph::new(text).block(Block::bordered().title(format!(" {from} "))),
+                    area,
+                );
+            }
+            other => {
+                let kind = serde_json::to_value(other)
+                    .ok()
+                    .and_then(|v| v.get("type").and_then(|t| t.as_str().map(String::from)))
+                    .unwrap_or_else(|| "widget".into());
+                frame.render_widget(
+                    Paragraph::new(format!("{kind}: arrives in M2"))
+                        .style(ratatui::style::Style::default().fg(theme::MUTED))
+                        .block(Block::bordered()),
+                    area,
+                );
+            }
+        }
+    }
+}
+
+fn size_constraint(size: Option<&str>) -> Constraint {
+    match size {
+        None => Constraint::Fill(1),
+        Some(s) => match s.strip_suffix('%') {
+            Some(pct) => Constraint::Percentage(pct.trim().parse().unwrap_or(50)),
+            None => Constraint::Length(s.trim().parse().unwrap_or(3)),
+        },
+    }
+}

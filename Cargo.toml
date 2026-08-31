@@ -18,6 +18,7 @@ jaq-core = "2"
 jaq-json = { version = "1", features = ["serde_json"] }
 jaq-std = "2"
 minijinja = "2"
+ratatui = "0.30"
 schemars = { version = "1", features = ["indexmap2"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -35,6 +36,7 @@ tokio-util = "0.7"
 x509-parser = "0.16"
 consolier-core = { path = "crates/consolier-core" }
 consolier-connectors = { path = "crates/consolier-connectors" }
+consolier-tui = { path = "crates/consolier-tui" }
 
 consolier-spec = { path = "crates/consolier-spec" }
 consolier-expr = { path = "crates/consolier-expr" }

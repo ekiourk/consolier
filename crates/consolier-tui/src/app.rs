@@ -1,0 +1,313 @@
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use consolier_core::{Registry, Report, RunEvent, RunOptions};
+use consolier_spec::{Deck, Procedure, Refresh, View};
+use indexmap::IndexMap;
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use crate::screens::form::FormScreen;
+use crate::screens::home::HomeScreen;
+use crate::screens::run::RunScreen;
+use crate::screens::view::ViewScreen;
+
+/// Anything arriving from outside the render loop.
+pub enum AppEvent {
+    Snapshot {
+        view: String,
+        data: IndexMap<String, Value>,
+    },
+    Run(RunEvent),
+    RunDone(Box<Report>),
+}
+
+pub enum Screen {
+    Home(HomeScreen),
+    View(ViewScreen),
+    Form(FormScreen),
+    Run(RunScreen),
+}
+
+/// A modal confirm for destructive runs.
+pub struct Confirm {
+    pub message: String,
+    pub procedure: String,
+    pub params: Value,
+}
+
+pub struct App {
+    pub deck: Arc<Deck>,
+    pub profile: Arc<Value>,
+    pub registry: Registry,
+    pub screens: Vec<Screen>,
+    pub confirm: Option<Confirm>,
+    pub events_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
+    pub cancel_run: Option<CancellationToken>,
+    pub quit: bool,
+}
+
+impl App {
+    pub fn find_view(&self, name: &str) -> Option<&View> {
+        self.deck
+            .sections
+            .iter()
+            .flat_map(|s| &s.section.views)
+            .find(|v| v.name == name)
+    }
+    pub fn find_procedure(&self, name: &str) -> Option<&Procedure> {
+        self.deck
+            .sections
+            .iter()
+            .flat_map(|s| &s.section.procedures)
+            .find(|p| p.name == name)
+    }
+
+    pub fn open_view(&mut self, name: &str) {
+        if let Some(view) = self.find_view(name) {
+            let screen = ViewScreen::new(view.clone());
+            self.request_snapshot(&screen.view);
+            self.screens.push(Screen::View(screen));
+        }
+    }
+
+    pub fn open_form(&mut self, procedure: &str, prefill: &IndexMap<String, String>) {
+        if let Some(p) = self.find_procedure(procedure) {
+            self.screens
+                .push(Screen::Form(FormScreen::new(p.clone(), prefill)));
+        }
+    }
+
+    /// Run now, or arm the confirm modal first for destructive procedures.
+    pub fn request_run(&mut self, procedure: String, params: Value, confirmed: bool) {
+        let Some(p) = self.find_procedure(&procedure) else {
+            return;
+        };
+        if p.destructive && !confirmed {
+            self.confirm = Some(Confirm {
+                message: format!("Run destructive procedure {procedure}?"),
+                procedure,
+                params,
+            });
+            return;
+        }
+        let p = p.clone();
+        let cancel = CancellationToken::new();
+        self.cancel_run = Some(cancel.clone());
+        self.screens
+            .push(Screen::Run(RunScreen::new(&p, params.clone())));
+
+        let (run_tx, mut run_rx) = tokio::sync::mpsc::unbounded_channel();
+        let app_tx = self.events_tx.clone();
+        tokio::spawn(async move {
+            while let Some(ev) = run_rx.recv().await {
+                let _ = app_tx.send(AppEvent::Run(ev));
+            }
+        });
+
+        let deck = self.deck.clone();
+        let profile = self.profile.clone();
+        let registry = self.registry.clone();
+        let app_tx = self.events_tx.clone();
+        tokio::spawn(async move {
+            let report = consolier_core::run_procedure(
+                &registry,
+                &deck,
+                &p,
+                RunOptions {
+                    profile: (*profile).clone(),
+                    params,
+                    events: Some(run_tx),
+                    cancel,
+                },
+            )
+            .await;
+            let _ = app_tx.send(AppEvent::RunDone(Box::new(report)));
+        });
+    }
+
+    pub fn request_snapshot(&self, view: &View) {
+        let view = view.clone();
+        let deck = self.deck.clone();
+        let profile = self.profile.clone();
+        let registry = self.registry.clone();
+        let tx = self.events_tx.clone();
+        tokio::spawn(async move {
+            let data = consolier_core::snapshot_view(&registry, &deck, &view, &profile).await;
+            let _ = tx.send(AppEvent::Snapshot {
+                view: view.name.clone(),
+                data,
+            });
+        });
+    }
+
+    fn on_event(&mut self, ev: AppEvent) {
+        match ev {
+            AppEvent::Snapshot { view, data } => {
+                for s in self.screens.iter_mut() {
+                    if let Screen::View(vs) = s
+                        && vs.view.name == view
+                    {
+                        vs.set_snapshot(data.clone());
+                    }
+                }
+            }
+            AppEvent::Run(ev) => {
+                if let Some(Screen::Run(rs)) = self.screens.last_mut() {
+                    rs.on_run_event(ev);
+                }
+            }
+            AppEvent::RunDone(report) => {
+                self.cancel_run = None;
+                if let Some(Screen::Run(rs)) = self.screens.last_mut() {
+                    rs.on_done(*report);
+                }
+            }
+        }
+    }
+
+    fn on_key(&mut self, key: KeyEvent) {
+        if key.kind != KeyEventKind::Press {
+            return;
+        }
+        // Global: ctrl-c quits, confirm modal eats keys first.
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            if let Some(cancel) = &self.cancel_run {
+                cancel.cancel();
+            }
+            self.quit = true;
+            return;
+        }
+        if let Some(confirm) = self.confirm.take() {
+            match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                    self.request_run(confirm.procedure.clone(), confirm.params.clone(), true);
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        // Screen-local handling; screens return a Nav describing what to do next.
+        let nav = match self.screens.last_mut() {
+            Some(Screen::Home(s)) => s.on_key(key),
+            Some(Screen::View(s)) => s.on_key(key),
+            Some(Screen::Form(s)) => s.on_key(key),
+            Some(Screen::Run(s)) => s.on_key(key),
+            None => Nav::Quit,
+        };
+        self.apply(nav);
+    }
+
+    fn apply(&mut self, nav: Nav) {
+        match nav {
+            Nav::None => {}
+            Nav::Quit => self.quit = true,
+            Nav::Back => {
+                if let Some(Screen::Run(_)) = self.screens.last()
+                    && let Some(cancel) = &self.cancel_run
+                {
+                    cancel.cancel();
+                    self.cancel_run = None;
+                }
+                self.screens.pop();
+                if self.screens.is_empty() {
+                    self.quit = true;
+                }
+            }
+            Nav::OpenView(name) => self.open_view(&name),
+            Nav::OpenForm { procedure, prefill } => self.open_form(&procedure, &prefill),
+            Nav::Run { procedure, params } => self.request_run(procedure, params, false),
+            Nav::Refresh => {
+                if let Some(Screen::View(vs)) = self.screens.last() {
+                    self.request_snapshot(&vs.view.clone());
+                }
+            }
+        }
+    }
+
+    fn on_tick(&mut self) {
+        // Auto-refresh the visible view when due.
+        if let Some(Screen::View(vs)) = self.screens.last_mut()
+            && let Refresh::Every(every) = vs.view.refresh
+            && vs.refresh_due(every.0)
+        {
+            let view = vs.view.clone();
+            self.request_snapshot(&view);
+        }
+    }
+}
+
+/// What a screen asks the app to do after a key.
+pub enum Nav {
+    None,
+    Quit,
+    Back,
+    OpenView(String),
+    OpenForm {
+        procedure: String,
+        prefill: IndexMap<String, String>,
+    },
+    Run {
+        procedure: String,
+        params: Value,
+    },
+    Refresh,
+}
+
+pub async fn run_tui(deck: Deck, profile: Value, registry: Registry) -> anyhow::Result<()> {
+    let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
+    let mut app = App {
+        deck: Arc::new(deck),
+        profile: Arc::new(profile),
+        registry,
+        screens: Vec::new(),
+        confirm: None,
+        events_tx,
+        cancel_run: None,
+        quit: false,
+    };
+    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+
+    // Input runs on a plain thread; keys arrive as messages.
+    let (input_tx, mut input_rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
+    std::thread::spawn(move || {
+        loop {
+            if ratatui::crossterm::event::poll(Duration::from_millis(100)).unwrap_or(false) {
+                match ratatui::crossterm::event::read() {
+                    Ok(ev) => {
+                        if input_tx.send(ev).is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        }
+    });
+
+    let mut terminal = ratatui::init();
+    let mut tick = tokio::time::interval(Duration::from_millis(250));
+    let started = Instant::now();
+    let result = loop {
+        if let Err(e) = terminal.draw(|frame| crate::screens::render(&mut app, frame)) {
+            break Err(e.into());
+        }
+        tokio::select! {
+            ev = input_rx.recv() => match ev {
+                Some(Event::Key(key)) => app.on_key(key),
+                Some(_) => {}
+                None => break Ok(()),
+            },
+            ev = events_rx.recv() => if let Some(ev) = ev { app.on_event(ev) },
+            _ = tick.tick() => app.on_tick(),
+        }
+        if app.quit {
+            break Ok(());
+        }
+    };
+    ratatui::restore();
+    let _ = started;
+    result
+}

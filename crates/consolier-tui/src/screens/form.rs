@@ -1,0 +1,297 @@
+use consolier_spec::{ParamType, Procedure};
+use indexmap::IndexMap;
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::layout::{Constraint, Layout};
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Wrap};
+use serde_json::Value;
+
+use crate::app::Nav;
+use crate::theme;
+
+struct Field {
+    name: String,
+    kind: ParamType,
+    required: bool,
+    doc: Option<String>,
+    choices: Vec<String>,
+    /// Everything edits as text; coerced on submit.
+    text: String,
+    error: Option<String>,
+}
+
+pub struct FormScreen {
+    procedure: Procedure,
+    fields: Vec<Field>,
+    state: TableState,
+    error: Option<String>,
+}
+
+impl FormScreen {
+    pub fn new(procedure: Procedure, prefill: &IndexMap<String, String>) -> Self {
+        let fields = procedure
+            .params
+            .iter()
+            .map(|p| {
+                let text = prefill
+                    .get(&p.name)
+                    .cloned()
+                    .or_else(|| p.default.as_ref().map(default_text))
+                    .unwrap_or_default();
+                Field {
+                    name: p.name.clone(),
+                    kind: p.kind,
+                    required: p.required,
+                    doc: p.doc.clone(),
+                    choices: p.choices.clone(),
+                    text,
+                    error: None,
+                }
+            })
+            .collect();
+        let mut state = TableState::default();
+        state.select(Some(0));
+        FormScreen {
+            procedure,
+            fields,
+            state,
+            error: None,
+        }
+    }
+
+    fn selected(&self) -> usize {
+        self.state.selected().unwrap_or(0)
+    }
+
+    fn submit(&mut self) -> Option<Value> {
+        let mut out = serde_json::Map::new();
+        let mut ok = true;
+        for f in &mut self.fields {
+            f.error = None;
+            match coerce(f) {
+                Ok(Value::Null) if f.required => {
+                    f.error = Some("required".into());
+                    ok = false;
+                }
+                Ok(v) => {
+                    out.insert(f.name.clone(), v);
+                }
+                Err(e) => {
+                    f.error = Some(e);
+                    ok = false;
+                }
+            }
+        }
+        ok.then_some(Value::Object(out))
+    }
+
+    pub fn on_key(&mut self, key: KeyEvent) -> Nav {
+        let i = self.selected();
+        match key.code {
+            KeyCode::Esc => return Nav::Back,
+            KeyCode::Down | KeyCode::Tab => {
+                self.state
+                    .select(Some((i + 1).min(self.fields.len().saturating_sub(1))));
+            }
+            KeyCode::Up | KeyCode::BackTab => {
+                self.state.select(Some(i.saturating_sub(1)));
+            }
+            KeyCode::Enter => {
+                if let Some(params) = self.submit() {
+                    return Nav::Run {
+                        procedure: self.procedure.name.clone(),
+                        params,
+                    };
+                }
+                self.error = Some("fix the highlighted fields".into());
+            }
+            KeyCode::Left | KeyCode::Right => {
+                if let Some(f) = self.fields.get_mut(i) {
+                    match f.kind {
+                        ParamType::Bool => f.text = toggle_bool(&f.text),
+                        ParamType::Choice if !f.choices.is_empty() => {
+                            let cur = f.choices.iter().position(|c| *c == f.text).unwrap_or(0);
+                            let next = if key.code == KeyCode::Right {
+                                (cur + 1) % f.choices.len()
+                            } else {
+                                (cur + f.choices.len() - 1) % f.choices.len()
+                            };
+                            f.text = f.choices[next].clone();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            KeyCode::Backspace => {
+                if let Some(f) = self.fields.get_mut(i) {
+                    f.text.pop();
+                }
+            }
+            KeyCode::Char(' ') => {
+                if let Some(f) = self.fields.get_mut(i) {
+                    match f.kind {
+                        ParamType::Bool => f.text = toggle_bool(&f.text),
+                        _ => f.text.push(' '),
+                    }
+                }
+            }
+            KeyCode::Char(c) => {
+                if let Some(f) = self.fields.get_mut(i) {
+                    f.text.push(c);
+                }
+            }
+            _ => {}
+        }
+        Nav::None
+    }
+
+    pub fn render(&mut self, frame: &mut Frame) {
+        let [main, doc, bar] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(4),
+            Constraint::Length(1),
+        ])
+        .areas(frame.area());
+
+        let rows: Vec<Row> = self
+            .fields
+            .iter()
+            .map(|f| {
+                let label = format!("{}{}", f.name, if f.required { " *" } else { "" });
+                let hint = match f.kind {
+                    ParamType::Bool => " (←/→ toggles)",
+                    ParamType::Choice => " (←/→ cycles)",
+                    ParamType::Multichoice => " (comma-separated)",
+                    _ => "",
+                };
+                let value = format!("{}{}", mask(f), hint);
+                let mut row = Row::new([
+                    Cell::from(label).style(theme::title_style()),
+                    Cell::from(value),
+                    Cell::from(f.error.clone().unwrap_or_default())
+                        .style(theme::token_style("fail")),
+                ]);
+                if f.error.is_some() {
+                    row = row.style(theme::token_style("fail"));
+                }
+                row
+            })
+            .collect();
+        let count = self.fields.len();
+        let table = Table::new(
+            rows,
+            [
+                Constraint::Percentage(25),
+                Constraint::Fill(1),
+                Constraint::Percentage(20),
+            ],
+        )
+        .row_highlight_style(theme::selected_style())
+        .block(Block::bordered().title(format!(
+            " {} — {} param(s){} ",
+            self.procedure.name,
+            count,
+            if self.procedure.destructive {
+                "  ⚠ destructive"
+            } else {
+                ""
+            }
+        )));
+        frame.render_stateful_widget(table, main, &mut self.state);
+
+        let doc_text = self
+            .fields
+            .get(self.selected())
+            .and_then(|f| f.doc.clone())
+            .or_else(|| self.procedure.doc.clone())
+            .unwrap_or_default();
+        frame.render_widget(
+            Paragraph::new(Line::from(doc_text))
+                .wrap(Wrap { trim: false })
+                .block(Block::bordered()),
+            doc,
+        );
+        let error = self.error.clone().unwrap_or_default();
+        super::hint_bar(
+            frame,
+            bar,
+            &format!(" type to edit   ↑↓ field   enter run   esc back   {error}"),
+        );
+    }
+}
+
+fn mask(f: &Field) -> String {
+    if matches!(f.kind, ParamType::Secret) {
+        "•".repeat(f.text.len())
+    } else {
+        f.text.clone()
+    }
+}
+
+fn toggle_bool(s: &str) -> String {
+    if s == "true" {
+        "false".into()
+    } else {
+        "true".into()
+    }
+}
+
+fn default_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Array(items) => items
+            .iter()
+            .map(|i| match i {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(","),
+        other => other.to_string(),
+    }
+}
+
+fn coerce(f: &Field) -> Result<Value, String> {
+    let raw = f.text.trim();
+    if raw.is_empty() {
+        return Ok(Value::Null);
+    }
+    match f.kind {
+        ParamType::String | ParamType::Secret | ParamType::Path | ParamType::Duration => {
+            Ok(Value::String(raw.into()))
+        }
+        ParamType::Int => raw
+            .parse::<i64>()
+            .map(Value::from)
+            .map_err(|e| e.to_string()),
+        ParamType::Float => raw
+            .parse::<f64>()
+            .map(Value::from)
+            .map_err(|e| e.to_string()),
+        ParamType::Bool => raw
+            .parse::<bool>()
+            .map(Value::from)
+            .map_err(|e| e.to_string()),
+        ParamType::Choice => {
+            if f.choices.is_empty() || f.choices.iter().any(|c| c == raw) {
+                Ok(Value::String(raw.into()))
+            } else {
+                Err(format!("must be one of {:?}", f.choices))
+            }
+        }
+        ParamType::Multichoice => {
+            let items: Vec<&str> = raw
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            for i in &items {
+                if !f.choices.is_empty() && !f.choices.iter().any(|c| c == i) {
+                    return Err(format!("{i:?} is not one of {:?}", f.choices));
+                }
+            }
+            Ok(Value::from(items))
+        }
+    }
+}
