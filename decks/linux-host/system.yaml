@@ -1,0 +1,30 @@
+section: System
+doc: Host overview and basic health.
+views:
+  - name: Overview
+    refresh: 5s
+    sources:
+      load: {exec: {cmd: ["cat", "/proc/loadavg"]}}
+      mem: {exec: {cmd: ["free", "--human", "--wide"]}}
+      top: {exec: {cmd: ["ps", "axo", "pid,comm,pcpu,pmem", "--sort=-pcpu"]}}
+    layout:
+      direction: vertical
+      children:
+        - size: "3"
+          widget: {type: text, from: load}
+        - size: "5"
+          widget: {type: text, from: mem}
+        - widget: {type: log, from: top}
+procedures:
+  - name: journal-errors-last-boot
+    doc: Journal errors since the last boot.
+    steps:
+      - id: errors
+        exec: {cmd: ["journalctl", "-b", "-p", "err", "--no-pager", "-n", "200"]}
+    output:
+      - {widget: log, from: errors}
+  - name: reboot
+    doc: Reboot the machine.
+    destructive: true
+    steps:
+      - exec: {cmd: ["systemctl", "reboot"], sudo: true}

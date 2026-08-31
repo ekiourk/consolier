@@ -1,0 +1,41 @@
+section: Network
+doc: Interfaces, sockets, reachability.
+views:
+  - name: Interfaces
+    refresh: 15s
+    sources:
+      addrs: {exec: {cmd: ["ip", "-json", "addr"]}}
+      socks: {exec: {cmd: ["ss", "-tulpnH"]}}
+    layout:
+      direction: vertical
+      children:
+        - widget: {type: table, from: 'addrs | .json', columns: [ifname, operstate, mtu]}
+        - widget: {type: log, from: socks}
+procedures:
+  - name: dns-check
+    params:
+      - {name: host, type: string, default: "example.com"}
+    steps:
+      - id: dns
+        net: {op: dns, target: "{{ params.host }}"}
+      - assert: '.steps.dns.addresses | length > 0'
+        fail: "{{ params.host }} did not resolve"
+  - name: tcp-check
+    params:
+      - {name: target, type: string, required: true, doc: "host:port"}
+    steps:
+      - id: tcp
+        net: {op: tcp, target: "{{ params.target }}", timeout: 5s}
+      - assert: '.steps.tcp.connected'
+        fail: "cannot connect to {{ params.target }}"
+  - name: tls-expiry
+    doc: Warn when a certificate expires within 14 days.
+    warn_only: true
+    params:
+      - {name: target, type: string, required: true, doc: "host:port"}
+    steps:
+      - id: cert
+        net: {op: tls, target: "{{ params.target }}"}
+      - assert: '.steps.cert.days_until_expiry > 14'
+        fail: "certificate expires in {{ steps.cert.days_until_expiry }} days"
+        warn_only: true

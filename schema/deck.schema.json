@@ -1,0 +1,275 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "DeckFile",
+  "description": "The root file of a deck (`deck.yaml`).",
+  "type": "object",
+  "properties": {
+    "connections": {
+      "description": "Named, typed endpoints that calls reference via `conn`.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Connection"
+      },
+      "default": {}
+    },
+    "doc": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "includes": {
+      "description": "Globs (relative to the deck directory) for section files. `deck.yaml` is always skipped.",
+      "type": "array",
+      "default": [
+        "*.yaml",
+        "*.yml"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "keymap": {
+      "description": "Global keybinding overrides: action name -> key.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {}
+    },
+    "name": {
+      "type": "string"
+    },
+    "profiles": {
+      "description": "Named environment overlays. `defaults` is the base; `--profile X` deep-merges X over it.",
+      "type": "object",
+      "additionalProperties": true,
+      "default": {}
+    },
+    "requires": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Requires"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "spec_version": {
+      "description": "Spec revision this deck is written against. 0 while the spec is pre-1.0.",
+      "type": "integer",
+      "format": "uint32",
+      "default": 0,
+      "minimum": 0
+    },
+    "theme": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Theme"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "name"
+  ],
+  "$defs": {
+    "Connection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "context": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "kubeconfig": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "namespace": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "kubernetes"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "postgres"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "url"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "sqlite"
+            }
+          },
+          "required": [
+            "type",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "base_url": {
+              "type": "string"
+            },
+            "bearer": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "ca_bundle": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "default": {}
+            },
+            "type": {
+              "type": "string",
+              "const": "http"
+            }
+          },
+          "required": [
+            "type",
+            "base_url"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "descriptor_set": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "endpoint": {
+              "type": "string"
+            },
+            "tls": {
+              "type": "boolean",
+              "default": false
+            },
+            "type": {
+              "type": "string",
+              "const": "grpc"
+            }
+          },
+          "required": [
+            "type",
+            "endpoint"
+          ]
+        }
+      ]
+    },
+    "Requires": {
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "plugins": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Theme": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "description": "`dark` or `light`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "palette": {
+          "description": "Token overrides: ok/warn/fail/skip/muted/accent -> colour.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

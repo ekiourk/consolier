@@ -1,0 +1,18 @@
+[package]
+name = "consolier-expr"
+description = "consolier expression layer: jq (jaq) transforms/assertions and minijinja templating"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+consolier-spec = { workspace = true }
+jaq-core = { workspace = true }
+jaq-json = { workspace = true }
+jaq-std = { workspace = true }
+minijinja = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

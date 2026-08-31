@@ -1,0 +1,37 @@
+section: Storage
+doc: Disks, filesystems, space.
+views:
+  - name: Disks
+    refresh: 30s
+    sources:
+      blk: {exec: {cmd: ["lsblk", "--json", "-o", "NAME,SIZE,TYPE,MOUNTPOINTS,FSUSE%"]}}
+      mounts: {exec: {cmd: ["findmnt", "--json", "--real"]}}
+    layout:
+      direction: horizontal
+      children:
+        - widget: {type: tree, from: 'blk | .json.blockdevices'}
+        - widget: {type: tree, from: 'mounts | .json.filesystems'}
+procedures:
+  - name: largest-dirs
+    doc: Largest directories under a path.
+    params:
+      - {name: path, type: path, default: "/var"}
+      - {name: depth, type: int, default: 2}
+    steps:
+      - id: du
+        exec: {cmd: ["du", "-x", "--max-depth={{ params.depth }}", "-h", "{{ params.path }}"]}
+        timeout: 120s
+    output:
+      - {widget: log, from: du}
+  - name: smart-summary
+    doc: SMART health for a device (warn-only; smartctl may be absent).
+    warn_only: true
+    requires: {commands: [smartctl]}
+    params:
+      - {name: device, type: string, default: "/dev/sda"}
+    steps:
+      - id: smart
+        exec: {cmd: ["smartctl", "-H", "{{ params.device }}"], sudo: true}
+      - assert: '.steps.smart.exit_code == 0'
+        fail: "SMART health check failed on {{ params.device }}"
+        warn_only: true

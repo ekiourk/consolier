@@ -1,0 +1,27 @@
+section: Updates
+doc: Pending package updates (dnf or apt, detected at run time).
+procedures:
+  - name: pending-updates
+    steps:
+      - id: pm
+        exec: {cmd: ["sh", "-c", "command -v dnf || command -v apt || true"]}
+      - id: dnf
+        exec: {cmd: ["dnf", "check-update", "--quiet"]}
+        when: '.steps.pm.stdout | test("dnf")'
+        warn_only: true
+      - id: apt
+        exec: {cmd: ["sh", "-c", "apt list --upgradable 2>/dev/null"]}
+        when: '.steps.pm.stdout | test("apt")'
+    output:
+      - {widget: log, from: dnf}
+      - {widget: log, from: apt}
+  - name: apply-updates
+    destructive: true
+    timeout: 15m
+    steps:
+      - id: pm
+        exec: {cmd: ["sh", "-c", "command -v dnf || command -v apt || true"]}
+      - exec: {cmd: ["dnf", "upgrade", "-y"], sudo: true}
+        when: '.steps.pm.stdout | test("dnf")'
+      - exec: {cmd: ["sh", "-c", "apt update && apt upgrade -y"], sudo: true}
+        when: '.steps.pm.stdout | test("apt")'

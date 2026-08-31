@@ -1,0 +1,5 @@
+name: linux-host
+doc: Operate a single Linux machine — the consolier dogfood deck.
+spec_version: 0
+profiles:
+  defaults: {}

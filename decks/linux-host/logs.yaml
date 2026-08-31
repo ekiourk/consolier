@@ -1,0 +1,18 @@
+section: Logs
+doc: The journal.
+views:
+  - name: Journal
+    refresh: manual
+    sources:
+      journal: {exec: {cmd: ["journalctl", "-n", "200", "--no-pager"]}}
+    layout:
+      widget: {type: log, from: journal, follow: true}
+procedures:
+  - name: journal-for-unit
+    params:
+      - {name: unit, type: string, required: true}
+    steps:
+      - id: logs
+        exec: {cmd: ["journalctl", "-u", "{{ params.unit }}", "-n", "500", "--no-pager"]}
+    output:
+      - {widget: log, from: logs}

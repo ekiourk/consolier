@@ -1,0 +1,21 @@
+[package]
+name = "consolier-spec"
+description = "consolier deck spec: data model, loader, validation, JSON Schema"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+glob = { workspace = true }
+humantime = { workspace = true }
+indexmap = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_path_to_error = { workspace = true }
+serde_yaml_ng = { workspace = true }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

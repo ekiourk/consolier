@@ -1,0 +1,77 @@
+section: Services
+doc: systemd units.
+views:
+  - name: Units
+    doc: All units; r restarts, x stops, l shows logs for the selected unit.
+    refresh: 10s
+    sources:
+      units: {exec: {cmd: ["systemctl", "list-units", "--output=json", "--all"]}}
+      journal: {exec: {cmd: ["journalctl", "-n", "50", "--no-pager"]}}
+    layout:
+      direction: horizontal
+      children:
+        - size: "60%"
+          widget:
+            type: table
+            from: 'units | .json'
+            columns: [unit, load, active, sub, description]
+            filter: true
+            sort: unit
+            highlight: {when: '.active != "active"', style: warn}
+        - size: "40%"
+          direction: vertical
+          children:
+            - widget: {type: keyvalue, from: 'units | .json[$selected]'}
+            - widget: {type: log, from: journal}
+    actions:
+      - {key: r, run: restart-unit, params: {unit: "{{ row.unit }}"}}
+      - {key: x, run: stop-unit, params: {unit: "{{ row.unit }}"}, confirm: true}
+      - {key: l, run: unit-logs, params: {unit: "{{ row.unit }}"}}
+procedures:
+  - name: restart-unit
+    doc: Restart a systemd unit and verify it comes back active.
+    destructive: true
+    timeout: 60s
+    params:
+      - {name: unit, type: string, required: true, pattern: '^[\w.@-]+$'}
+    steps:
+      - id: restart
+        exec: {cmd: ["systemctl", "restart", "{{ params.unit }}"], sudo: true}
+      - id: state
+        exec: {cmd: ["systemctl", "show", "{{ params.unit }}", "--property=ActiveState"]}
+        retry: {attempts: 5, every: 2s}
+        until: '.stdout | test("=active")'
+      - assert: '.steps.state.stdout | test("=active")'
+        fail: "{{ params.unit }} did not reach active"
+    output:
+      - {widget: text, from: state}
+  - name: stop-unit
+    doc: Stop a systemd unit.
+    destructive: true
+    params:
+      - {name: unit, type: string, required: true, pattern: '^[\w.@-]+$'}
+    steps:
+      - exec: {cmd: ["systemctl", "stop", "{{ params.unit }}"], sudo: true}
+  - name: unit-logs
+    doc: Recent journal entries for one unit.
+    params:
+      - {name: unit, type: string, required: true}
+    steps:
+      - id: logs
+        exec: {cmd: ["journalctl", "-u", "{{ params.unit }}", "-n", "200", "--no-pager"]}
+    output:
+      - {widget: log, from: logs}
+  - name: verify-critical-units
+    doc: Every listed unit must be active.
+    params:
+      - name: units
+        type: multichoice
+        default: ["sshd.service", "systemd-journald.service"]
+        choices: ["sshd.service", "systemd-journald.service", "dbus.service", "NetworkManager.service"]
+    steps:
+      - id: states
+        exec: {cmd: ["systemctl", "is-active", "{{ item }}"]}
+        for_each: '.params.units[]'
+        warn_only: true
+      - assert: '[.steps.states[].exit_code] | all(. == 0)'
+        fail: "some units are not active"

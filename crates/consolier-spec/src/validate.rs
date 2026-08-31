@@ -1,0 +1,303 @@
+use std::collections::HashSet;
+
+use crate::load::Deck;
+use crate::model::{LayoutNode, Procedure, Step, View, Widget};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+#[derive(Debug, Clone)]
+pub struct Diagnostic {
+    pub severity: Severity,
+    /// Where in the deck: "services.yaml: view Units" style.
+    pub context: String,
+    pub message: String,
+}
+
+impl Diagnostic {
+    fn error(context: impl Into<String>, message: impl Into<String>) -> Self {
+        Diagnostic {
+            severity: Severity::Error,
+            context: context.into(),
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let sev = match self.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        write!(f, "{sev}: {}: {}", self.context, self.message)
+    }
+}
+
+/// Structural and referential checks. Expression checks (jq, templates) live in
+/// `consolier-expr`; run both.
+pub fn validate(deck: &Deck) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+
+    // Unique section paths.
+    let mut section_paths = HashSet::new();
+    for ls in &deck.sections {
+        let path = normalized_section(&ls.section.section);
+        if !section_paths.insert(path.clone()) {
+            diags.push(Diagnostic::error(
+                ls.file.display().to_string(),
+                format!("duplicate section path {path:?}"),
+            ));
+        }
+    }
+
+    // Globally unique procedure names (actions and `consolier run` address them by name).
+    let mut proc_names = HashSet::new();
+    for ls in &deck.sections {
+        for p in &ls.section.procedures {
+            if !proc_names.insert(p.name.clone()) {
+                diags.push(Diagnostic::error(
+                    format!("{}: procedure {}", ls.file.display(), p.name),
+                    "duplicate procedure name (names are deck-global)",
+                ));
+            }
+        }
+    }
+
+    for ls in &deck.sections {
+        let file = ls.file.display().to_string();
+
+        let mut view_names = HashSet::new();
+        for v in &ls.section.views {
+            let ctx = format!("{file}: view {}", v.name);
+            if !view_names.insert(v.name.clone()) {
+                diags.push(Diagnostic::error(&ctx, "duplicate view name in section"));
+            }
+            validate_view(deck, v, &ctx, &proc_names, &mut diags);
+        }
+
+        for p in &ls.section.procedures {
+            let ctx = format!("{file}: procedure {}", p.name);
+            validate_procedure(deck, p, &ctx, &mut diags);
+        }
+    }
+
+    // Profiles must be objects (they deep-merge).
+    for (name, value) in &deck.meta.profiles {
+        if !value.is_object() {
+            diags.push(Diagnostic::error(
+                format!("deck.yaml: profile {name}"),
+                "a profile must be a mapping",
+            ));
+        }
+    }
+
+    diags
+}
+
+fn normalized_section(path: &str) -> String {
+    path.split('/')
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+fn validate_view(
+    deck: &Deck,
+    view: &View,
+    ctx: &str,
+    proc_names: &HashSet<String>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if view.sources.is_empty() {
+        diags.push(Diagnostic::error(ctx, "a view needs at least one source"));
+    }
+    for (name, call) in &view.sources {
+        let kinds = call.call_kinds();
+        if kinds.len() != 1 {
+            diags.push(Diagnostic::error(
+                format!("{ctx}: source {name}"),
+                format!("exactly one connector call expected, found {kinds:?}"),
+            ));
+        }
+        check_conn_ref(
+            deck,
+            call.conn_ref(),
+            &format!("{ctx}: source {name}"),
+            diags,
+        );
+    }
+
+    let source_names: HashSet<&str> = view.sources.keys().map(String::as_str).collect();
+    validate_layout(&view.layout, &source_names, ctx, diags);
+
+    for a in &view.actions {
+        if !proc_names.contains(&a.run) {
+            diags.push(Diagnostic::error(
+                format!("{ctx}: action {}", a.key),
+                format!("unknown procedure {:?}", a.run),
+            ));
+        }
+    }
+}
+
+fn validate_layout(
+    node: &LayoutNode,
+    sources: &HashSet<&str>,
+    ctx: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    match (&node.widget, node.children.is_empty()) {
+        (Some(_), false) => diags.push(Diagnostic::error(
+            ctx,
+            "a layout node has either a widget or children, not both",
+        )),
+        (None, true) => diags.push(Diagnostic::error(
+            ctx,
+            "a layout node needs a widget or children",
+        )),
+        _ => {}
+    }
+    if let Some(w) = &node.widget {
+        for from in widget_from_exprs(w) {
+            check_from(from, sources, "source", ctx, diags);
+        }
+        if let Widget::Tabs { tabs } = w {
+            for t in tabs {
+                validate_layout(&t.layout, sources, &format!("{ctx}: tab {}", t.name), diags);
+            }
+        }
+    }
+    for child in &node.children {
+        validate_layout(child, sources, ctx, diags);
+    }
+}
+
+/// The `from` binding expressions of a widget.
+pub fn widget_from_exprs(w: &Widget) -> Vec<&str> {
+    match w {
+        Widget::Table { from, .. }
+        | Widget::Keyvalue { from }
+        | Widget::Log { from, .. }
+        | Widget::Gauge { from, .. }
+        | Widget::Sparkline { from, .. }
+        | Widget::Chart { from, .. }
+        | Widget::Tree { from } => vec![from],
+        Widget::Text { from, .. } | Widget::Markdown { from, .. } => {
+            from.as_deref().into_iter().collect()
+        }
+        Widget::Status { .. } | Widget::Tabs { .. } => vec![],
+    }
+}
+
+/// `from` grammar: `name [| jq]`. Checks the name half; jq is checked in consolier-expr.
+fn check_from(
+    expr: &str,
+    names: &HashSet<&str>,
+    what: &str,
+    ctx: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let name = expr.split('|').next().unwrap_or("").trim();
+    if !names.contains(name) {
+        diags.push(Diagnostic::error(
+            ctx,
+            format!("`from: {expr}` references unknown {what} {name:?}"),
+        ));
+    }
+}
+
+fn validate_procedure(deck: &Deck, p: &Procedure, ctx: &str, diags: &mut Vec<Diagnostic>) {
+    if p.steps.is_empty() {
+        diags.push(Diagnostic::error(
+            ctx,
+            "a procedure needs at least one step",
+        ));
+    }
+
+    let mut param_names = HashSet::new();
+    for param in &p.params {
+        if !param_names.insert(param.name.clone()) {
+            diags.push(Diagnostic::error(
+                ctx,
+                format!("duplicate param {:?}", param.name),
+            ));
+        }
+        use crate::model::ParamType::{Choice, Multichoice};
+        if matches!(param.kind, Choice | Multichoice)
+            && param.choices.is_empty()
+            && param.choices_from.is_none()
+        {
+            diags.push(Diagnostic::error(
+                ctx,
+                format!("param {:?} needs `choices` or `choices_from`", param.name),
+            ));
+        }
+    }
+
+    let mut step_ids = HashSet::new();
+    for (i, step) in p.steps.iter().enumerate() {
+        let sctx = match &step.id {
+            Some(id) => format!("{ctx}: step {id}"),
+            None => format!("{ctx}: step #{}", i + 1),
+        };
+        if let Some(id) = &step.id
+            && !step_ids.insert(id.clone())
+        {
+            diags.push(Diagnostic::error(&sctx, "duplicate step id"));
+        }
+        validate_step(deck, step, &sctx, diags);
+    }
+
+    let ids: HashSet<&str> = p.steps.iter().filter_map(|s| s.id.as_deref()).collect();
+    for out in &p.output {
+        check_from(&out.from, &ids, "step id", &format!("{ctx}: output"), diags);
+    }
+    if let Some(req) = &p.requires {
+        for c in &req.connections {
+            if !deck.meta.connections.contains_key(c) {
+                diags.push(Diagnostic::error(
+                    ctx,
+                    format!("requires unknown connection {c:?}"),
+                ));
+            }
+        }
+    }
+}
+
+fn validate_step(deck: &Deck, step: &Step, ctx: &str, diags: &mut Vec<Diagnostic>) {
+    let kinds = step.call_kinds();
+    if kinds.len() > 1 {
+        diags.push(Diagnostic::error(
+            ctx,
+            format!("at most one connector call per step, found {kinds:?}"),
+        ));
+    }
+    if kinds.is_empty() && step.assert.is_none() {
+        diags.push(Diagnostic::error(
+            ctx,
+            "a step needs a connector call or an assert",
+        ));
+    }
+    if step.until.is_some() && step.retry.is_none() {
+        diags.push(Diagnostic::error(ctx, "`until` requires `retry`"));
+    }
+    if step.until.is_some() && kinds.is_empty() {
+        diags.push(Diagnostic::error(ctx, "`until` requires a connector call"));
+    }
+    check_conn_ref(deck, step.conn_ref(), ctx, diags);
+}
+
+fn check_conn_ref(deck: &Deck, conn: Option<&str>, ctx: &str, diags: &mut Vec<Diagnostic>) {
+    if let Some(conn) = conn
+        && !deck.meta.connections.contains_key(conn)
+    {
+        diags.push(Diagnostic::error(
+            ctx,
+            format!("unknown connection {conn:?} (declare it in deck.yaml `connections`)"),
+        ));
+    }
+}

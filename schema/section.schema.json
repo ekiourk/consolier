@@ -1,0 +1,1264 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Section",
+  "description": "One section file: a node in the menu tree with views and procedures.",
+  "type": "object",
+  "properties": {
+    "doc": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "icon": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "default": null
+    },
+    "procedures": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Procedure"
+      }
+    },
+    "section": {
+      "description": "Menu path; \"/\" nests: `Storage / Disks`.",
+      "type": "string"
+    },
+    "views": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/View"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "section"
+  ],
+  "$defs": {
+    "Action": {
+      "description": "A key binding on a view that runs a procedure, with the selected row available\nas `row` in templated params.",
+      "type": "object",
+      "properties": {
+        "confirm": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "doc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "key": {
+          "type": "string"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": true,
+          "default": {}
+        },
+        "run": {
+          "description": "Procedure name.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "run"
+      ]
+    },
+    "Call": {
+      "description": "A bare connector call (view sources, `choices_from`).",
+      "type": "object",
+      "properties": {
+        "exec": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExecCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "grpc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GrpcCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "http": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HttpCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kubernetes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KubernetesCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "net": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NetCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "plugin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sql": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SqlCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Direction": {
+      "type": "string",
+      "enum": [
+        "horizontal",
+        "vertical"
+      ]
+    },
+    "Duration": {
+      "description": "humantime duration, e.g. \"5s\", \"2m30s\", \"1h\"",
+      "type": "string"
+    },
+    "ExecCall": {
+      "type": "object",
+      "properties": {
+        "cmd": {
+          "description": "argv; no shell unless you invoke one.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "pty": {
+          "type": "boolean",
+          "default": false
+        },
+        "stdin": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "sudo": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cmd"
+      ]
+    },
+    "GrpcCall": {
+      "type": "object",
+      "properties": {
+        "conn": {
+          "type": "string"
+        },
+        "message": {
+          "default": null
+        },
+        "method": {
+          "description": "Fully qualified: `package.Service/Method`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "conn",
+        "method"
+      ]
+    },
+    "Highlight": {
+      "type": "object",
+      "properties": {
+        "style": {
+          "description": "A theme token: ok/warn/fail/muted/accent.",
+          "type": "string"
+        },
+        "when": {
+          "description": "jq over the row; truthy rows get `style`.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "when",
+        "style"
+      ]
+    },
+    "HttpCall": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "default": null
+        },
+        "conn": {
+          "description": "Optional `connections` entry supplying base_url/headers/auth.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "headers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "method": {
+          "type": "string",
+          "default": "GET"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "url": {
+          "description": "Absolute, or relative to the connection's base_url.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "url"
+      ]
+    },
+    "K8sOp": {
+      "type": "string",
+      "enum": [
+        "get",
+        "list",
+        "logs",
+        "exec",
+        "watch"
+      ]
+    },
+    "KubernetesCall": {
+      "type": "object",
+      "properties": {
+        "api_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "cmd": {
+          "description": "For `op: exec`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "conn": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "container": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "follow": {
+          "type": "boolean",
+          "default": false
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "op": {
+          "$ref": "#/$defs/K8sOp"
+        },
+        "selector": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op"
+      ]
+    },
+    "LayoutNode": {
+      "description": "A node in the recursive split tree: either a widget (leaf) or children.",
+      "type": "object",
+      "properties": {
+        "children": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/LayoutNode"
+          }
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Direction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "size": {
+          "description": "`\"60%\"` or a fixed cell count like `\"10\"`; unsized nodes share what remains.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "widget": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Widget"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "NetCall": {
+      "type": "object",
+      "properties": {
+        "op": {
+          "$ref": "#/$defs/NetOp"
+        },
+        "target": {
+          "description": "`host`, or `host:port` for tcp/tls.",
+          "type": "string"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "op",
+        "target"
+      ]
+    },
+    "NetOp": {
+      "type": "string",
+      "enum": [
+        "tcp",
+        "dns",
+        "tls",
+        "http_ping"
+      ]
+    },
+    "OutputSpec": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "`step-id [| jq]`.",
+          "type": "string"
+        },
+        "widget": {
+          "description": "Widget kind: table/keyvalue/log/text/tree/...",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "widget",
+        "from"
+      ]
+    },
+    "Param": {
+      "type": "object",
+      "properties": {
+        "choices": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "choices_from": {
+          "description": "Fetch choices live instead of listing them.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Call"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "default": {
+          "default": null
+        },
+        "doc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "name": {
+          "type": "string"
+        },
+        "pattern": {
+          "description": "Regex the (string) value must match.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "required": {
+          "type": "boolean",
+          "default": false
+        },
+        "type": {
+          "$ref": "#/$defs/ParamType",
+          "default": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "ParamType": {
+      "type": "string",
+      "enum": [
+        "string",
+        "int",
+        "float",
+        "bool",
+        "duration",
+        "choice",
+        "multichoice",
+        "secret",
+        "path"
+      ]
+    },
+    "PluginCall": {
+      "type": "object",
+      "properties": {
+        "connector": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "op": {
+          "type": "string"
+        },
+        "plugin": {
+          "type": "string"
+        },
+        "request": {
+          "default": null
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "plugin",
+        "op"
+      ]
+    },
+    "ProcRequires": {
+      "description": "Missing requirements turn the procedure into SKIP with a reason.",
+      "type": "object",
+      "properties": {
+        "commands": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "connections": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "env": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        },
+        "plugins": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Procedure": {
+      "type": "object",
+      "properties": {
+        "destructive": {
+          "description": "Destructive procedures get a confirm dialog and a warning glyph.",
+          "type": "boolean",
+          "default": false
+        },
+        "doc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "name": {
+          "type": "string"
+        },
+        "output": {
+          "description": "What to render when the run finishes; `from` is `step-id [| jq]`.",
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/OutputSpec"
+          }
+        },
+        "params": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Param"
+          }
+        },
+        "requires": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProcRequires"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Step"
+          }
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "warn_only": {
+          "description": "Downgrades FAIL/ERROR to WARN (environment gap, not defect).",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "steps"
+      ]
+    },
+    "Refresh": {
+      "description": "\"manual\" or a humantime duration, e.g. \"5s\"",
+      "type": "string"
+    },
+    "Retry": {
+      "type": "object",
+      "properties": {
+        "attempts": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "every": {
+          "$ref": "#/$defs/Duration"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "attempts",
+        "every"
+      ]
+    },
+    "SqlCall": {
+      "type": "object",
+      "properties": {
+        "conn": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "default": [],
+          "items": true
+        },
+        "query": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "conn",
+        "query"
+      ]
+    },
+    "Step": {
+      "description": "One step: at most one connector call, plus modifiers. A step with `assert`\nand no call is a pure assertion over `{params, steps, ...}`.",
+      "type": "object",
+      "properties": {
+        "assert": {
+          "description": "jq over `{params, steps, ...}`; falsy fails the step.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "capture": {
+          "description": "Stream the call's raw output to the run pane.",
+          "type": "boolean",
+          "default": true
+        },
+        "doc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "exec": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExecCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "fail": {
+          "description": "Template shown when the assert fails.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "for_each": {
+          "description": "jq over `{params, steps, ...}` producing a stream; the step runs once per\nitem (`item` in templates), results collected into an array.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "grpc": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GrpcCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "http": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HttpCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "id": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "kubernetes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KubernetesCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "net": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NetCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "parallel": {
+          "description": "Max concurrent `for_each` iterations (default sequential).",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "default": null,
+          "minimum": 0
+        },
+        "plugin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "retry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Retry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "sql": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SqlCall"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "transform": {
+          "description": "jq applied to the call result.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "until": {
+          "description": "jq over the call result; retry until truthy (requires `retry`).",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "warn_only": {
+          "type": "boolean",
+          "default": false
+        },
+        "when": {
+          "description": "jq over `{params, steps, ...}`; falsy skips the step.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "additionalProperties": false
+    },
+    "Tab": {
+      "type": "object",
+      "properties": {
+        "layout": {
+          "$ref": "#/$defs/LayoutNode"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "layout"
+      ]
+    },
+    "View": {
+      "type": "object",
+      "properties": {
+        "actions": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Action"
+          }
+        },
+        "doc": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "layout": {
+          "$ref": "#/$defs/LayoutNode"
+        },
+        "name": {
+          "type": "string"
+        },
+        "refresh": {
+          "$ref": "#/$defs/Refresh",
+          "default": "manual"
+        },
+        "sources": {
+          "description": "Named data sources; widgets bind to them via `from`.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Call"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "sources",
+        "layout"
+      ]
+    },
+    "Widget": {
+      "description": "`from` fields are `source-name [| jq]`; the jq part sees `$selected`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "columns": {
+              "type": "array",
+              "default": [],
+              "items": {
+                "type": "string"
+              }
+            },
+            "filter": {
+              "type": "boolean",
+              "default": false
+            },
+            "from": {
+              "type": "string"
+            },
+            "highlight": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Highlight"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "sort": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "table"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "keyvalue"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "follow": {
+              "type": "boolean",
+              "default": false
+            },
+            "from": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "log"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "text"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "from": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "markdown"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "max": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double",
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "gauge"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "history": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "default": null,
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "sparkline"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "history": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "default": null,
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "chart"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "tree"
+            }
+          },
+          "required": [
+            "type",
+            "from"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "assert": {
+              "description": "jq over the sources object; truthy renders OK, else FAIL (WARN if warn_only).",
+              "type": "string"
+            },
+            "label": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "type": {
+              "type": "string",
+              "const": "status"
+            },
+            "warn_only": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [
+            "type",
+            "assert"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tabs": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Tab"
+              }
+            },
+            "type": {
+              "type": "string",
+              "const": "tabs"
+            }
+          },
+          "required": [
+            "type",
+            "tabs"
+          ]
+        }
+      ]
+    }
+  }
+}
