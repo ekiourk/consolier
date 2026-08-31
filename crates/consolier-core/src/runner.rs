@@ -1,0 +1,499 @@
+use std::time::{Duration, Instant};
+
+use consolier_spec::{Deck, Procedure, Step};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+use crate::connector::{CallCtx, ConnectorError, Registry};
+use crate::report::{Report, StepReport};
+
+/// Step / procedure verdict, worst-of combining: Error > Fail > Warn > Ok; Skip
+/// only survives when everything skipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Verdict {
+    Ok,
+    Warn,
+    Fail,
+    Skip,
+    Error,
+}
+
+impl Verdict {
+    fn severity(self) -> u8 {
+        match self {
+            Verdict::Skip => 0,
+            Verdict::Ok => 1,
+            Verdict::Warn => 2,
+            Verdict::Fail => 3,
+            Verdict::Error => 4,
+        }
+    }
+    pub fn combine(self, other: Verdict) -> Verdict {
+        if other.severity() > self.severity() {
+            other
+        } else {
+            self
+        }
+    }
+    /// warn_only turns a defect into an environment gap.
+    fn downgraded(self, warn_only: bool) -> Verdict {
+        match (self, warn_only) {
+            (Verdict::Fail | Verdict::Error, true) => Verdict::Warn,
+            (v, _) => v,
+        }
+    }
+    pub fn is_bad(self) -> bool {
+        matches!(self, Verdict::Fail | Verdict::Error)
+    }
+}
+
+impl std::fmt::Display for Verdict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let s = match self {
+            Verdict::Ok => "OK",
+            Verdict::Warn => "WARN",
+            Verdict::Fail => "FAIL",
+            Verdict::Skip => "SKIP",
+            Verdict::Error => "ERROR",
+        };
+        f.pad(s)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum RunEvent {
+    StepStarted {
+        index: usize,
+        id: Option<String>,
+    },
+    Output {
+        line: String,
+    },
+    StepFinished {
+        index: usize,
+        verdict: Verdict,
+        message: Option<String>,
+    },
+    Finished {
+        verdict: Verdict,
+    },
+}
+
+pub struct RunOptions {
+    /// Resolved profile (see `consolier_spec::resolve_profile`).
+    pub profile: Value,
+    /// Typed param values, already validated.
+    pub params: Value,
+    pub events: Option<tokio::sync::mpsc::UnboundedSender<RunEvent>>,
+    pub cancel: CancellationToken,
+}
+
+fn send(events: &Option<tokio::sync::mpsc::UnboundedSender<RunEvent>>, ev: RunEvent) {
+    if let Some(tx) = events {
+        let _ = tx.send(ev);
+    }
+}
+
+/// jq truthiness over the first output: null/false are falsy, no output is falsy.
+fn truthy(outputs: &[Value]) -> bool {
+    matches!(outputs.first(), Some(v) if !v.is_null() && *v != Value::Bool(false))
+}
+
+fn eval(expr: &str, input: &Value) -> Result<Vec<Value>, String> {
+    consolier_expr::jq_eval(expr, input)
+}
+
+/// Render every templated string inside a call payload against the run context.
+fn render_payload(value: &mut Value, ctx: &Value) -> Result<(), String> {
+    match value {
+        Value::String(s) => {
+            if s.contains("{{") || s.contains("{%") {
+                *s = consolier_expr::template_render(s, ctx)?;
+            }
+            Ok(())
+        }
+        Value::Array(items) => items.iter_mut().try_for_each(|i| render_payload(i, ctx)),
+        Value::Object(map) => map.values_mut().try_for_each(|v| render_payload(v, ctx)),
+        _ => Ok(()),
+    }
+}
+
+/// The connector call of a step, as (kind, payload).
+fn step_payload(step: &Step) -> Option<(&'static str, Value)> {
+    macro_rules! first {
+        ($($field:ident),*) => {
+            $(if let Some(c) = &step.$field {
+                return Some((stringify!($field), serde_json::to_value(c).expect("call serializes")));
+            })*
+        };
+    }
+    first!(exec, net, http, kubernetes, sql, grpc, plugin);
+    None
+}
+
+/// Did the call succeed? Convention: connectors set `success: bool`; absent means true.
+fn call_success(result: &Value) -> bool {
+    result
+        .get("success")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+pub async fn run_procedure(
+    registry: &Registry,
+    deck: &Deck,
+    procedure: &Procedure,
+    opts: RunOptions,
+) -> Report {
+    let started = Instant::now();
+    let mut ctx = json!({
+        "params": opts.params,
+        "steps": {},
+        "profile": opts.profile,
+        "env": std::env::vars().map(|(k, v)| (k, Value::String(v)))
+            .collect::<serde_json::Map<String, Value>>(),
+    });
+
+    let mut steps: Vec<StepReport> = Vec::new();
+    let mut verdict = Verdict::Skip;
+    let mut abort: Option<String> = None;
+
+    let deadline = procedure.timeout.map(|t| started + t.0);
+
+    for (index, step) in procedure.steps.iter().enumerate() {
+        let id = step.id.clone();
+        if abort.is_some() || opts.cancel.is_cancelled() {
+            steps.push(StepReport::skipped(
+                index,
+                id,
+                "previous step failed or run cancelled",
+            ));
+            continue;
+        }
+        send(
+            &opts.events,
+            RunEvent::StepStarted {
+                index,
+                id: id.clone(),
+            },
+        );
+
+        let step_started = Instant::now();
+        let (mut v, message, result) = run_step(registry, deck, step, &ctx, &opts, deadline).await;
+        v = v.downgraded(step.warn_only);
+
+        if let (Some(id), Some(result)) = (&step.id, &result) {
+            ctx["steps"][id] = result.clone();
+        }
+
+        // assert runs over the full context (after storing this step's result).
+        if v != Verdict::Skip
+            && !v.is_bad()
+            && let Some(assert) = &step.assert
+        {
+            match eval(assert, &ctx) {
+                Ok(out) if truthy(&out) => {}
+                Ok(_) => {
+                    let msg = step
+                        .fail
+                        .as_ref()
+                        .map(|t| consolier_expr::template_render(t, &ctx).unwrap_or_else(|e| e))
+                        .unwrap_or_else(|| format!("assert failed: {assert}"));
+                    v = v.combine(Verdict::Fail).downgraded(step.warn_only);
+                    steps.push(StepReport {
+                        index,
+                        id: id.clone(),
+                        verdict: v,
+                        message: Some(msg.clone()),
+                        duration: step_started.elapsed(),
+                        result: result.unwrap_or(Value::Null),
+                    });
+                    send(
+                        &opts.events,
+                        RunEvent::StepFinished {
+                            index,
+                            verdict: v,
+                            message: Some(msg.clone()),
+                        },
+                    );
+                    verdict = verdict.combine(v);
+                    if v.is_bad() {
+                        abort = Some(msg);
+                    }
+                    continue;
+                }
+                Err(e) => {
+                    v = Verdict::Error.downgraded(step.warn_only);
+                    let msg = format!("assert error: {e}");
+                    steps.push(StepReport {
+                        index,
+                        id: id.clone(),
+                        verdict: v,
+                        message: Some(msg.clone()),
+                        duration: step_started.elapsed(),
+                        result: result.unwrap_or(Value::Null),
+                    });
+                    send(
+                        &opts.events,
+                        RunEvent::StepFinished {
+                            index,
+                            verdict: v,
+                            message: Some(msg.clone()),
+                        },
+                    );
+                    verdict = verdict.combine(v);
+                    if v.is_bad() {
+                        abort = Some(msg);
+                    }
+                    continue;
+                }
+            }
+        }
+
+        steps.push(StepReport {
+            index,
+            id: id.clone(),
+            verdict: v,
+            message: message.clone(),
+            duration: step_started.elapsed(),
+            result: result.unwrap_or(Value::Null),
+        });
+        send(
+            &opts.events,
+            RunEvent::StepFinished {
+                index,
+                verdict: v,
+                message,
+            },
+        );
+        verdict = verdict.combine(v);
+        if v.is_bad() {
+            abort = Some("step failed".into());
+        }
+    }
+
+    let final_verdict = verdict.downgraded(procedure.warn_only);
+    send(
+        &opts.events,
+        RunEvent::Finished {
+            verdict: final_verdict,
+        },
+    );
+    Report {
+        procedure: procedure.name.clone(),
+        verdict: final_verdict,
+        steps,
+        duration: started.elapsed(),
+        params: ctx["params"].clone(),
+    }
+}
+
+/// Run one step's call part (when / for_each / retry / until / transform).
+/// Returns (verdict, message, stored result). Assert is handled by the caller.
+async fn run_step(
+    registry: &Registry,
+    deck: &Deck,
+    step: &Step,
+    ctx: &Value,
+    opts: &RunOptions,
+    deadline: Option<Instant>,
+) -> (Verdict, Option<String>, Option<Value>) {
+    if let Some(when) = &step.when {
+        match eval(when, ctx) {
+            Ok(out) if !truthy(&out) => {
+                return (
+                    Verdict::Skip,
+                    Some(format!("skipped: when {when}")),
+                    Some(Value::Null),
+                );
+            }
+            Ok(_) => {}
+            Err(e) => return (Verdict::Error, Some(format!("when error: {e}")), None),
+        }
+    }
+
+    let Some((kind, payload)) = step_payload(step) else {
+        // Assert-only step; caller evaluates the assert.
+        return (Verdict::Ok, None, None);
+    };
+    let Some(connector) = registry.get(kind) else {
+        return (
+            Verdict::Error,
+            Some(format!(
+                "connector {kind:?} not available (built: {:?})",
+                registry.kinds()
+            )),
+            None,
+        );
+    };
+
+    let items: Option<Vec<Value>> = match &step.for_each {
+        None => None,
+        Some(expr) => match eval(expr, ctx) {
+            Ok(items) => Some(items),
+            Err(e) => return (Verdict::Error, Some(format!("for_each error: {e}")), None),
+        },
+    };
+
+    let call_ctx = CallCtx {
+        cancel: opts.cancel.clone(),
+        timeout: effective_timeout(step, deadline),
+        emit: opts.events.as_ref().map(|tx| {
+            let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+            let events = tx.clone();
+            tokio::spawn(async move {
+                while let Some(line) = line_rx.recv().await {
+                    let _ = events.send(RunEvent::Output { line });
+                }
+            });
+            line_tx
+        }),
+        connections: deck.meta.connections.clone(),
+    };
+
+    let mut verdict = Verdict::Ok;
+    let mut message = None;
+    let result: Value;
+
+    match items {
+        None => {
+            let (v, m, r) = run_call_once(&connector, step, &payload, ctx, &call_ctx).await;
+            verdict = v;
+            message = m;
+            result = r;
+        }
+        Some(items) => {
+            let mut collected = Vec::with_capacity(items.len());
+            for item in items {
+                if opts.cancel.is_cancelled() {
+                    break;
+                }
+                let mut item_ctx = ctx.clone();
+                item_ctx["item"] = item;
+                let (v, m, r) =
+                    run_call_once(&connector, step, &payload, &item_ctx, &call_ctx).await;
+                verdict = verdict.combine(v);
+                if message.is_none() {
+                    message = m;
+                }
+                collected.push(r);
+            }
+            result = Value::Array(collected);
+        }
+    }
+
+    (verdict, message, Some(result))
+}
+
+fn effective_timeout(step: &Step, deadline: Option<Instant>) -> Option<Duration> {
+    let step_t = step.timeout.map(|t| t.0);
+    let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+    match (step_t, left) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+async fn run_call_once(
+    connector: &std::sync::Arc<dyn crate::connector::Connector>,
+    step: &Step,
+    payload: &Value,
+    ctx: &Value,
+    call_ctx: &CallCtx,
+) -> (Verdict, Option<String>, Value) {
+    let mut payload = payload.clone();
+    if let Err(e) = render_payload(&mut payload, ctx) {
+        return (
+            Verdict::Error,
+            Some(format!("template error: {e}")),
+            Value::Null,
+        );
+    }
+
+    let attempts = step.retry.as_ref().map(|r| r.attempts.max(1)).unwrap_or(1);
+    let every = step
+        .retry
+        .as_ref()
+        .map(|r| r.every.0)
+        .unwrap_or(Duration::ZERO);
+
+    let mut last: (Verdict, Option<String>, Value) =
+        (Verdict::Error, Some("no attempt ran".into()), Value::Null);
+
+    for attempt in 1..=attempts {
+        if call_ctx.cancel.is_cancelled() {
+            return (Verdict::Error, Some("cancelled".into()), Value::Null);
+        }
+        let fut = connector.execute(payload.clone(), call_ctx);
+        let outcome = match call_ctx.timeout {
+            Some(t) => match tokio::time::timeout(t, fut).await {
+                Ok(r) => r,
+                Err(_) => Err(ConnectorError::Timeout),
+            },
+            None => fut.await,
+        };
+
+        last = match outcome {
+            Ok(mut result) => {
+                let ok = call_success(&result);
+                if let Some(t) = &step.transform {
+                    match eval(t, &result) {
+                        Ok(mut out) => {
+                            result = if out.len() == 1 {
+                                out.remove(0)
+                            } else {
+                                Value::Array(out)
+                            };
+                        }
+                        Err(e) => {
+                            return (
+                                Verdict::Error,
+                                Some(format!("transform error: {e}")),
+                                result,
+                            );
+                        }
+                    }
+                }
+                if let Some(until) = &step.until {
+                    match eval(until, &result) {
+                        Ok(out) if truthy(&out) => return (Verdict::Ok, None, result),
+                        Ok(_) => (
+                            Verdict::Fail,
+                            Some(format!(
+                                "until condition not met after {attempts} attempt(s)"
+                            )),
+                            result,
+                        ),
+                        Err(e) => {
+                            return (Verdict::Error, Some(format!("until error: {e}")), result);
+                        }
+                    }
+                } else if ok {
+                    return (Verdict::Ok, None, result);
+                } else {
+                    let msg = result
+                        .get("error")
+                        .and_then(Value::as_str)
+                        .map(String::from)
+                        .unwrap_or_else(|| "call reported failure".into());
+                    (Verdict::Fail, Some(msg), result)
+                }
+            }
+            Err(ConnectorError::Cancelled) => {
+                return (Verdict::Error, Some("cancelled".into()), Value::Null);
+            }
+            Err(e) => (Verdict::Error, Some(e.to_string()), Value::Null),
+        };
+
+        if attempt < attempts {
+            tokio::select! {
+                _ = tokio::time::sleep(every) => {}
+                _ = call_ctx.cancel.cancelled() => {
+                    return (Verdict::Error, Some("cancelled".into()), Value::Null);
+                }
+            }
+        }
+    }
+    last
+}

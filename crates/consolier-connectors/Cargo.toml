@@ -1,10 +1,28 @@
 [package]
 name = "consolier-connectors"
-description = "consolier: placeholder crate, implemented from M1 onwards"
+description = "consolier built-in connectors: exec, net (http/kubernetes/sql/grpc arrive in later milestones)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+
+[features]
+default = ["exec", "net"]
+exec = []
+net = ["dep:hickory-resolver", "dep:reqwest", "dep:rustls", "dep:rustls-pki-types", "dep:tokio-rustls", "dep:x509-parser"]
+
+[dependencies]
+async-trait = { workspace = true }
+consolier-core = { workspace = true }
+consolier-spec = { workspace = true }
+hickory-resolver = { workspace = true, optional = true }
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-pki-types = { workspace = true, optional = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+tokio-rustls = { workspace = true, optional = true }
+x509-parser = { workspace = true, optional = true }
 
 [lints]
 workspace = true

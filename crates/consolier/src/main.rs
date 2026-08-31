@@ -1,7 +1,9 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use consolier_core::{RunEvent, RunOptions, exit_code, to_markdown};
+use tokio_util::sync::CancellationToken;
 
 #[derive(Parser)]
 #[command(
@@ -18,19 +20,49 @@ struct Cli {
 enum Cmd {
     /// Check a deck: spec schema, references, jq and template expressions.
     Validate {
-        /// Deck directory (contains deck.yaml).
         #[arg(long, default_value = ".")]
         deck: PathBuf,
-        /// Profile to resolve against.
+        #[arg(long)]
+        profile: Option<String>,
+    },
+    /// Run one procedure headless, streaming its output.
+    Run {
+        /// Procedure name (deck-global).
+        procedure: String,
+        #[arg(long, default_value = ".")]
+        deck: PathBuf,
+        #[arg(long)]
+        profile: Option<String>,
+        /// Repeatable: --param key=value
+        #[arg(long = "param", value_parser = parse_kv)]
+        params: Vec<(String, String)>,
+        /// Write a JSON report here ("-" for stdout).
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// Write a Markdown report here ("-" for stdout).
+        #[arg(long)]
+        md: Option<PathBuf>,
+    },
+    /// Fetch a view's sources once and print them as JSON.
+    View {
+        /// View name, optionally qualified as Section/name.
+        view: String,
+        #[arg(long, default_value = ".")]
+        deck: PathBuf,
         #[arg(long)]
         profile: Option<String>,
     },
     /// Emit the deck/section JSON Schemas (for editor completion and CI).
     Schema {
-        /// Write into this directory instead of stdout.
         #[arg(long)]
         out: Option<PathBuf>,
     },
+}
+
+fn parse_kv(s: &str) -> Result<(String, String), String> {
+    s.split_once('=')
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .ok_or_else(|| format!("expected key=value, got {s:?}"))
 }
 
 fn main() -> ExitCode {
@@ -38,48 +70,187 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e:#}");
-            ExitCode::from(2)
+            ExitCode::from(64)
         }
     }
 }
 
 fn run() -> anyhow::Result<ExitCode> {
     match Cli::parse().cmd {
-        Cmd::Validate { deck, profile } => {
-            let outcome = consolier::validate_deck(&deck, profile.as_deref())?;
-            for d in &outcome.diagnostics {
-                eprintln!("{d}");
-            }
-            let errors = outcome.errors().count();
-            let deck = &outcome.deck;
-            let views: usize = deck.sections.iter().map(|s| s.section.views.len()).sum();
-            let procs: usize = deck
-                .sections
-                .iter()
-                .map(|s| s.section.procedures.len())
-                .sum();
-            println!(
-                "{}: {} section(s), {views} view(s), {procs} procedure(s) — {}",
-                deck.meta.name,
-                deck.sections.len(),
-                if errors == 0 {
-                    "OK".to_string()
-                } else {
-                    format!("{errors} error(s)")
-                }
-            );
-            Ok(if errors == 0 {
-                ExitCode::SUCCESS
-            } else {
-                ExitCode::FAILURE
-            })
-        }
+        Cmd::Validate { deck, profile } => cmd_validate(&deck, profile.as_deref()),
         Cmd::Schema { out } => {
-            let written = consolier::write_schemas(out.as_deref())?;
-            for name in written {
+            for name in consolier::write_schemas(out.as_deref())? {
                 eprintln!("wrote {name}");
             }
             Ok(ExitCode::SUCCESS)
         }
+        Cmd::Run {
+            procedure,
+            deck,
+            profile,
+            params,
+            json,
+            md,
+        } => tokio_main(cmd_run(procedure, deck, profile, params, json, md)),
+        Cmd::View {
+            view,
+            deck,
+            profile,
+        } => tokio_main(cmd_view(view, deck, profile)),
     }
+}
+
+fn tokio_main<F: Future<Output = anyhow::Result<ExitCode>>>(f: F) -> anyhow::Result<ExitCode> {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(f)
+}
+
+fn cmd_validate(deck: &Path, profile: Option<&str>) -> anyhow::Result<ExitCode> {
+    let outcome = consolier::validate_deck(deck, profile)?;
+    for d in &outcome.diagnostics {
+        eprintln!("{d}");
+    }
+    let errors = outcome.errors().count();
+    let deck = &outcome.deck;
+    let views: usize = deck.sections.iter().map(|s| s.section.views.len()).sum();
+    let procs: usize = deck
+        .sections
+        .iter()
+        .map(|s| s.section.procedures.len())
+        .sum();
+    println!(
+        "{}: {} section(s), {views} view(s), {procs} procedure(s) — {}",
+        deck.meta.name,
+        deck.sections.len(),
+        if errors == 0 {
+            "OK".to_string()
+        } else {
+            format!("{errors} error(s)")
+        }
+    );
+    Ok(if errors == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Validate first — never run a broken deck.
+fn load_checked(
+    deck_dir: &Path,
+    profile: Option<&str>,
+) -> anyhow::Result<(consolier_spec::Deck, serde_json::Value)> {
+    let outcome = consolier::validate_deck(deck_dir, profile)?;
+    let errors: Vec<String> = outcome.errors().map(ToString::to_string).collect();
+    if !errors.is_empty() {
+        anyhow::bail!("deck has errors:\n{}", errors.join("\n"));
+    }
+    let profile =
+        consolier_spec::resolve_profile(&outcome.deck, profile).map_err(|e| anyhow::anyhow!(e))?;
+    Ok((outcome.deck, profile))
+}
+
+async fn cmd_run(
+    procedure: String,
+    deck_dir: PathBuf,
+    profile: Option<String>,
+    params: Vec<(String, String)>,
+    json_out: Option<PathBuf>,
+    md_out: Option<PathBuf>,
+) -> anyhow::Result<ExitCode> {
+    let (deck, profile) = load_checked(&deck_dir, profile.as_deref())?;
+    let proc = consolier::find_procedure(&deck, &procedure)
+        .ok_or_else(|| anyhow::anyhow!("no procedure named {procedure:?} in this deck"))?
+        .clone();
+    let params = consolier::build_params(&proc, &params)?;
+
+    let registry = consolier_connectors::builtin_registry();
+    let cancel = CancellationToken::new();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let printer = tokio::spawn(async move {
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                RunEvent::StepStarted { index, id } => {
+                    eprintln!(
+                        "── step {}{}",
+                        index + 1,
+                        id.map(|i| format!(" [{i}]")).unwrap_or_default()
+                    );
+                }
+                RunEvent::Output { line } => println!("{line}"),
+                RunEvent::StepFinished {
+                    verdict, message, ..
+                } => {
+                    eprintln!(
+                        "   {verdict}{}",
+                        message.map(|m| format!(" — {m}")).unwrap_or_default()
+                    );
+                }
+                RunEvent::Finished { .. } => {}
+            }
+        }
+    });
+
+    let ctrlc_cancel = cancel.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            ctrlc_cancel.cancel();
+        }
+    });
+
+    let report = consolier_core::run_procedure(
+        &registry,
+        &deck,
+        &proc,
+        RunOptions {
+            profile,
+            params,
+            events: Some(tx),
+            cancel,
+        },
+    )
+    .await;
+    let _ = printer.await;
+
+    eprintln!(
+        "{}: {} ({:.2}s)",
+        report.procedure,
+        report.verdict,
+        report.duration.as_secs_f64()
+    );
+    if let Some(path) = json_out {
+        write_out(&path, &(serde_json::to_string_pretty(&report)? + "\n"))?;
+    }
+    if let Some(path) = md_out {
+        write_out(&path, &to_markdown(&report))?;
+    }
+    Ok(ExitCode::from(exit_code(report.verdict)))
+}
+
+async fn cmd_view(
+    view: String,
+    deck_dir: PathBuf,
+    profile: Option<String>,
+) -> anyhow::Result<ExitCode> {
+    let (deck, profile) = load_checked(&deck_dir, profile.as_deref())?;
+    let v = consolier::find_view(&deck, &view)
+        .ok_or_else(|| anyhow::anyhow!("no view named {view:?} in this deck"))?
+        .clone();
+    let registry = consolier_connectors::builtin_registry();
+    let snapshot = consolier_core::snapshot_view(&registry, &deck, &v, &profile).await;
+    println!("{}", serde_json::to_string_pretty(&snapshot)?);
+    Ok(ExitCode::SUCCESS)
+}
+
+fn write_out(path: &PathBuf, text: &str) -> anyhow::Result<()> {
+    if path.as_os_str() == "-" {
+        print!("{text}");
+    } else {
+        std::fs::write(path, text)?;
+        eprintln!("wrote {}", path.display());
+    }
+    Ok(())
 }

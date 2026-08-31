@@ -59,3 +59,95 @@ pub fn write_schemas(out: Option<&Path>) -> anyhow::Result<Vec<String>> {
     }
     Ok(written)
 }
+
+// ------------------------------------------------------------------ running
+
+use consolier_spec::{Param, ParamType, Procedure, View};
+use serde_json::Value;
+
+/// Find a procedure by deck-global name.
+pub fn find_procedure<'d>(deck: &'d Deck, name: &str) -> Option<&'d Procedure> {
+    deck.sections
+        .iter()
+        .flat_map(|s| &s.section.procedures)
+        .find(|p| p.name == name)
+}
+
+/// Find a view by name (optionally qualified as `Section/name`).
+pub fn find_view<'d>(deck: &'d Deck, name: &str) -> Option<&'d View> {
+    deck.sections
+        .iter()
+        .flat_map(|s| &s.section.views)
+        .find(|v| v.name == name || name.ends_with(&format!("/{}", v.name)))
+}
+
+/// Parse `k=v` CLI params against the procedure's param specs: apply defaults,
+/// check required/pattern, coerce types.
+pub fn build_params(procedure: &Procedure, given: &[(String, String)]) -> anyhow::Result<Value> {
+    let mut out = serde_json::Map::new();
+    for spec in &procedure.params {
+        let raw = given.iter().find(|(k, _)| *k == spec.name).map(|(_, v)| v);
+        let value = match (raw, &spec.default) {
+            (Some(raw), _) => coerce(spec, raw)?,
+            (None, Some(default)) => default.clone(),
+            (None, None) if spec.required => {
+                anyhow::bail!(
+                    "missing required param {:?} (--param {}=...)",
+                    spec.name,
+                    spec.name
+                )
+            }
+            (None, None) => Value::Null,
+        };
+        out.insert(spec.name.clone(), value);
+    }
+    for (k, _) in given {
+        if !procedure.params.iter().any(|p| p.name == *k) {
+            anyhow::bail!(
+                "unknown param {k:?} (procedure {} takes {:?})",
+                procedure.name,
+                procedure.params.iter().map(|p| &p.name).collect::<Vec<_>>()
+            );
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+fn coerce(spec: &Param, raw: &str) -> anyhow::Result<Value> {
+    if let Some(pattern) = &spec.pattern {
+        // Full regex support arrives with the form layer; M1 accepts everything
+        // but still records the intent in the spec.
+        let _ = pattern;
+    }
+    let v = match spec.kind {
+        ParamType::String | ParamType::Secret | ParamType::Path | ParamType::Duration => {
+            Value::String(raw.to_string())
+        }
+        ParamType::Int => Value::from(raw.parse::<i64>()?),
+        ParamType::Float => Value::from(raw.parse::<f64>()?),
+        ParamType::Bool => Value::from(raw.parse::<bool>()?),
+        ParamType::Choice => {
+            check_choice(spec, raw)?;
+            Value::String(raw.to_string())
+        }
+        ParamType::Multichoice => {
+            let items: Vec<&str> = raw.split(',').map(str::trim).collect();
+            for i in &items {
+                check_choice(spec, i)?;
+            }
+            Value::from(items)
+        }
+    };
+    Ok(v)
+}
+
+fn check_choice(spec: &Param, value: &str) -> anyhow::Result<()> {
+    if !spec.choices.is_empty() && !spec.choices.iter().any(|c| c == value) {
+        anyhow::bail!(
+            "param {:?}: {value:?} is not one of {:?}",
+            spec.name,
+            spec.choices
+        );
+    }
+    Ok(())
+}
