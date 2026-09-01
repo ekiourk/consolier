@@ -427,7 +427,7 @@ dependencies = [
 
 [[package]]
 name = "consolier"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -445,7 +445,7 @@ dependencies = [
 
 [[package]]
 name = "consolier-connectors"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "async-trait",
  "consolier-core",
@@ -474,7 +474,7 @@ dependencies = [
 
 [[package]]
 name = "consolier-core"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "async-trait",
  "consolier-expr",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "consolier-expr"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "consolier-spec",
  "jaq-core",
@@ -502,7 +502,7 @@ dependencies = [
 
 [[package]]
 name = "consolier-plugin"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "async-trait",
  "consolier-core",
@@ -516,7 +516,7 @@ dependencies = [
 
 [[package]]
 name = "consolier-plugin-sdk"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "consolier-plugin",
  "serde_json",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "consolier-registry"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "minisign",
  "minisign-verify",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "consolier-spec"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "glob",
  "humantime",
@@ -555,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "consolier-tui"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "anyhow",
  "consolier-core",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "example-echo"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "consolier-plugin",
  "consolier-plugin-sdk",

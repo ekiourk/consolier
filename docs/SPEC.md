@@ -1,0 +1,103 @@
+# The deck spec (v0)
+
+A **deck** is a directory: `deck.yaml` plus section files matched by its
+`includes` globs (default `*.yaml`). Machine-readable schemas live in
+`schema/` (`consolier schema` regenerates them; point your editor at them for
+completion). This page is the human tour.
+
+Design rule: the spec describes **a UI and the data feeding it**. Control flow
+stops at `when` and `for_each`; anything smarter belongs in a script, a
+service endpoint, or a plugin.
+
+## deck.yaml
+
+| field | what |
+|---|---|
+| `name`, `version`, `doc` | identity |
+| `spec_version` | 0 while pre-1.0 |
+| `includes` | globs for section files |
+| `profiles` | named overlays; `defaults` is the base, `--profile X` deep-merges X over it |
+| `connections` | named typed endpoints (below) |
+| `requires` | `{plugins: [...], env: [...], commands: [...]}` — refused/skipped when missing |
+| `theme` | `{palette: {ok/warn/fail/skip/muted/accent: color}}` |
+
+Connections: `kubernetes` (context, namespace, kubeconfig), `postgres` (url),
+`sqlite` (path), `http` (base_url, headers, bearer, ca_bundle), `grpc`
+(endpoint, tls, descriptor_set). Relative `descriptor_set`/`ca_bundle` paths
+are deck-relative. Any string may use `${env:VAR}`, `${file:/path}`,
+`${cmd:command}` — resolved once at load, redacted everywhere after.
+
+## Sections
+
+```yaml
+section: Storage / Disks     # "/" nests in the menu tree
+doc: ...
+views: [...]
+procedures: [...]
+```
+
+## Views
+
+A view = named `sources` (connector calls, refreshed together) + a `layout`
+tree + row-aware `actions`.
+
+- `refresh`: `manual` or a duration (`5s`).
+- `layout`: nested `{direction, size, children}` splits; leaves are widgets.
+  `size` is `"60%"` or a cell count; unsized nodes share the remainder.
+- widget `from` bindings are `source-name [| jq]`; the jq half sees
+  `$selected` (the focused table's selected ORIGINAL row index).
+- widgets: `table` (columns, filter, sort, highlight `{when: jq-over-row,
+  style: token}`), `keyvalue`, `log` (follow), `text`/`markdown`, `gauge`
+  (max, label), `sparkline`/`chart` (history N, fed each refresh), `tree`,
+  `status` (`assert` jq over the sources object → OK/WARN/FAIL badge),
+  `tabs` (`[{name, layout}]`).
+- actions: `{key, run: procedure-name, params: {k: "{{ row.field }}"},
+  confirm}` — opens the procedure's form prefilled from the selected row.
+
+## Procedures
+
+```yaml
+- name: restart-unit
+  doc: ...
+  destructive: true        # confirm dialog; skipped by run-all unless included
+  warn_only: false         # downgrade FAIL/ERROR to WARN (environment gap)
+  timeout: 60s
+  requires: {connections: [...], plugins: [...], env: [...], commands: [...]}
+  params: [...]
+  steps: [...]
+  output: [{widget: log, from: "step-id [| jq]"}]
+```
+
+Params: `{name, type, required, default, pattern, doc, choices, choices_from}`
+with types `string int float bool duration choice multichoice secret path`.
+Forms are generated from them; `secret` values are masked and redacted.
+
+Steps: exactly one connector call (`exec`/`net`/`http`/`kubernetes`/`sql`/
+`grpc`/`plugin`) or a bare `assert`, plus modifiers:
+
+| modifier | meaning |
+|---|---|
+| `id` | stores the result as `.steps.<id>` for later steps/outputs |
+| `transform` | jq over the (successful) call result |
+| `when` | jq over the run context; falsy → SKIP |
+| `for_each` | jq stream over the context; runs per `item`, collects an array |
+| `retry: {attempts, every}` + `until` | poll until the jq over the result is truthy |
+| `assert` + `fail` | jq over the context; falsy fails with the templated message |
+| `warn_only`, `timeout`, `capture`, `parallel` | as named |
+
+The run context every jq/template sees: `{params, steps, profile, env}` plus
+`item` (in for_each) and `row` (in view actions). Templates are minijinja:
+`{{ params.unit }}`.
+
+Verdicts: `OK WARN FAIL SKIP ERROR`; a failed step skips the rest;
+`run --section` never aborts and exports Markdown/JSON/JUnit.
+
+## Calls (the connector payloads)
+
+- `exec`: `{cmd: [argv], env, cwd, stdin, sudo}` → `{success, exit_code, stdout, stderr, json}` (stdout parsed as JSON when it is)
+- `net`: `{op: tcp|dns|tls|http_ping, target, timeout}` → connected/addresses/days_until_expiry/status
+- `http`: `{conn?, method, url, headers, body, timeout}` → `{success, status, json, text}`
+- `kubernetes`: `{conn?, op: get|list|logs|exec, api_version, kind, name, namespace, selector, container, cmd}`
+- `sql`: `{conn, query, params}` → `{success, rows, row_count}`
+- `grpc`: `{conn, method: "pkg.Service/Method", message}` → `{success, response}`; `grpc.health.v1.Health/Check` needs no descriptors
+- `plugin`: `{plugin, op, connector?, request}` → whatever the plugin returns (see docs/PLUGINS.md)

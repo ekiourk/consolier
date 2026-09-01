@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 )]
 struct Cli {
     /// Deck directory for the TUI (when no subcommand is given).
-    #[arg(long, default_value = ".")]
+    #[arg(long, default_value = ".", env = "CONSOLIER_DECK")]
     deck: PathBuf,
     /// Profile for the TUI (when no subcommand is given).
     #[arg(long)]
@@ -26,7 +26,7 @@ struct Cli {
 enum Cmd {
     /// Check a deck: spec schema, references, jq and template expressions.
     Validate {
-        #[arg(long, default_value = ".")]
+        #[arg(long, default_value = ".", env = "CONSOLIER_DECK")]
         deck: PathBuf,
         #[arg(long)]
         profile: Option<String>,
@@ -41,7 +41,7 @@ enum Cmd {
         section: Option<String>,
         #[arg(long)]
         include_destructive: bool,
-        #[arg(long, default_value = ".")]
+        #[arg(long, default_value = ".", env = "CONSOLIER_DECK")]
         deck: PathBuf,
         #[arg(long)]
         profile: Option<String>,
@@ -62,7 +62,7 @@ enum Cmd {
     View {
         /// View name, optionally qualified as Section/name.
         view: String,
-        #[arg(long, default_value = ".")]
+        #[arg(long, default_value = ".", env = "CONSOLIER_DECK")]
         deck: PathBuf,
         #[arg(long)]
         profile: Option<String>,
@@ -74,12 +74,27 @@ enum Cmd {
     },
     /// Environment sanity: deck, connectors, kubeconfig, terminal.
     Doctor {
-        #[arg(long, default_value = ".")]
+        #[arg(long, default_value = ".", env = "CONSOLIER_DECK")]
         deck: PathBuf,
     },
     /// Manage plugins (install/list/approve/...).
     #[command(subcommand)]
     Plugin(PluginCmd),
+    /// Deck scaffolding.
+    #[command(subcommand)]
+    Deck(DeckCmd),
+}
+
+#[derive(Subcommand)]
+enum DeckCmd {
+    /// Create a new deck directory.
+    New {
+        /// Directory to create (its basename becomes the deck name).
+        name: PathBuf,
+        /// `starter` (minimal) or `linux-host` (the full dogfood deck).
+        #[arg(long, default_value = "starter")]
+        template: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -205,8 +220,106 @@ fn run() -> anyhow::Result<ExitCode> {
         } => tokio_main(cmd_view(view, deck, profile)),
         Cmd::Doctor { deck } => cmd_doctor(&deck),
         Cmd::Plugin(cmd) => tokio_main(cmd_plugin(cmd)),
+        Cmd::Deck(DeckCmd::New { name, template }) => cmd_deck_new(&name, &template),
     }
 }
+
+fn cmd_deck_new(dir: &Path, template: &str) -> anyhow::Result<ExitCode> {
+    if dir.exists() {
+        anyhow::bail!("{} already exists", dir.display());
+    }
+    let deck_name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "my-deck".into());
+    let files: Vec<(&str, String)> = match template {
+        "starter" => vec![
+            (
+                "deck.yaml",
+                format!(
+                    "name: {deck_name}
+spec_version: 0
+profiles:
+  defaults: {{}}
+"
+                ),
+            ),
+            ("welcome.yaml", STARTER_SECTION.to_string()),
+        ],
+        "linux-host" => LINUX_HOST_TEMPLATE
+            .iter()
+            .map(|(n, c)| (*n, c.to_string()))
+            .collect(),
+        other => anyhow::bail!("unknown template {other:?} (starter, linux-host)"),
+    };
+    std::fs::create_dir_all(dir)?;
+    for (name, content) in files {
+        std::fs::write(dir.join(name), content)?;
+    }
+    println!("created {} ({template} template)", dir.display());
+    println!(
+        "next: consolier validate --deck {0}   then: consolier --deck {0}",
+        dir.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+const STARTER_SECTION: &str = r#"section: Welcome
+doc: A first section. Views show live data; procedures run steps with verdicts.
+views:
+  - name: Hello
+    refresh: 5s
+    sources:
+      now: {exec: {cmd: ["date", "+%H:%M:%S"]}}
+      disk: {exec: {cmd: ["df", "-h", "/"]}}
+    layout:
+      direction: vertical
+      children:
+        - size: "3"
+          widget: {type: text, from: now}
+        - widget: {type: log, from: disk}
+procedures:
+  - name: ping
+    doc: Is a host reachable? (edit me)
+    params:
+      - {name: host, type: string, default: "example.com"}
+    steps:
+      - id: dns
+        net: {op: dns, target: "{{ params.host }}"}
+      - assert: '.steps.dns.addresses | length > 0'
+        fail: "{{ params.host }} did not resolve"
+"#;
+
+const LINUX_HOST_TEMPLATE: &[(&str, &str)] = &[
+    (
+        "deck.yaml",
+        include_str!("../../../decks/linux-host/deck.yaml"),
+    ),
+    (
+        "system.yaml",
+        include_str!("../../../decks/linux-host/system.yaml"),
+    ),
+    (
+        "services.yaml",
+        include_str!("../../../decks/linux-host/services.yaml"),
+    ),
+    (
+        "storage.yaml",
+        include_str!("../../../decks/linux-host/storage.yaml"),
+    ),
+    (
+        "network.yaml",
+        include_str!("../../../decks/linux-host/network.yaml"),
+    ),
+    (
+        "updates.yaml",
+        include_str!("../../../decks/linux-host/updates.yaml"),
+    ),
+    (
+        "logs.yaml",
+        include_str!("../../../decks/linux-host/logs.yaml"),
+    ),
+];
 
 async fn cmd_plugin(cmd: PluginCmd) -> anyhow::Result<ExitCode> {
     let data_dir = consolier_plugin::plugin_data_dir()
