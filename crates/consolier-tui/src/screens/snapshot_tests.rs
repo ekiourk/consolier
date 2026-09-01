@@ -307,7 +307,7 @@ fn section_run_screen() {
 #[test]
 fn spec_easter_egg_via_konami() {
     use crate::app::{App, Screen};
-    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    use ratatui::crossterm::event::KeyEvent;
     // A deck that exists on disk so the egg can read its own YAML back.
     let dir = std::env::temp_dir().join(format!("consolier-egg-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
