@@ -574,6 +574,85 @@ fn log_drawer_overlay() {
 }
 
 #[test]
+fn drawer_focus_state_machine_via_keys() {
+    use crate::app::{App, Screen};
+    use consolier_core::obs::{LogBuffer, LogLine};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    let deck = deck();
+    let (events_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let logs = std::sync::Arc::new(LogBuffer::default());
+    for i in 0..30 {
+        logs.push(LogLine {
+            epoch_secs: 60 + i,
+            level: tracing::Level::INFO,
+            target: "run".into(),
+            message: format!("event {i}"),
+        });
+    }
+    let mut app = App {
+        deck: std::sync::Arc::new(deck),
+        profile: std::sync::Arc::new(json!({})),
+        registry: consolier_core::Registry::default(),
+        redact: consolier_core::Redactor::new(vec![]),
+        screens: Vec::new(),
+        confirm: None,
+        palette: None,
+        konami: Default::default(),
+        logs,
+        logs_open: false,
+        logs_focused: false,
+        logs_scroll: None,
+        logs_min_level: tracing::Level::DEBUG,
+        events_tx,
+        cancel_run: None,
+        quit: false,
+    };
+    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+    let key = |app: &mut App, code: KeyCode| app.on_key(KeyEvent::from(code));
+
+    // Hidden -> F12 opens AND focuses.
+    key(&mut app, KeyCode::F(12));
+    assert!(app.logs_open && app.logs_focused, "F12 must open focused");
+
+    // While focused, scroll/level keys belong to the drawer, not the screen.
+    key(&mut app, KeyCode::Char('k'));
+    assert!(
+        app.logs_scroll.is_some(),
+        "k must scroll the focused drawer"
+    );
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(
+        app.logs_min_level,
+        tracing::Level::INFO,
+        "l must cycle the level"
+    );
+    key(&mut app, KeyCode::Char('G'));
+    assert!(app.logs_scroll.is_none(), "G must resume following");
+
+    // esc blurs (stays open); the same keys now fall through to the screen.
+    key(&mut app, KeyCode::Esc);
+    assert!(
+        app.logs_open && !app.logs_focused,
+        "esc must blur, not close"
+    );
+    key(&mut app, KeyCode::Char('l'));
+    assert_eq!(
+        app.logs_min_level,
+        tracing::Level::INFO,
+        "blurred drawer must not eat keys"
+    );
+
+    // q while focused closes; from hidden the cycle restarts cleanly.
+    key(&mut app, KeyCode::F(12));
+    assert!(app.logs_focused, "F12 must refocus a blurred drawer");
+    key(&mut app, KeyCode::Char('q'));
+    assert!(
+        !app.logs_open && !app.logs_focused,
+        "q must close the focused drawer"
+    );
+}
+
+#[test]
 fn palette_and_confirm_overlays() {
     use crate::app::{App, Confirm, Palette, Screen};
     let deck = deck();
