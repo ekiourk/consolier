@@ -226,6 +226,14 @@ fn validate_procedure(deck: &Deck, p: &Procedure, ctx: &str, diags: &mut Vec<Dia
                 format!("duplicate param {:?}", param.name),
             ));
         }
+        if let Some(pattern) = &param.pattern
+            && let Err(e) = regex_lite::Regex::new(pattern)
+        {
+            diags.push(Diagnostic::error(
+                ctx,
+                format!("param {:?}: invalid pattern {pattern:?}: {e}", param.name),
+            ));
+        }
         use crate::model::ParamType::{Choice, Multichoice};
         if matches!(param.kind, Choice | Multichoice)
             && param.choices.is_empty()

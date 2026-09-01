@@ -11,6 +11,7 @@ glob = { workspace = true }
 humantime = { workspace = true }
 indexmap = { workspace = true }
 schemars = { workspace = true }
+regex-lite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_path_to_error = { workspace = true }

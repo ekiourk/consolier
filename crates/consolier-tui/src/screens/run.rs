@@ -68,6 +68,10 @@ impl RunScreen {
         }
     }
 
+    pub fn finished(&self) -> bool {
+        self.report.is_some()
+    }
+
     pub fn on_done(&mut self, report: Report) {
         self.report = Some(report);
         self.current = None;

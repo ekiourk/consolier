@@ -420,6 +420,7 @@ dependencies = [
  "glob",
  "humantime",
  "indexmap",
+ "regex-lite",
  "schemars",
  "serde",
  "serde_json",

@@ -25,7 +25,7 @@ pub enum AppEvent {
 
 pub enum Screen {
     Home(HomeScreen),
-    View(ViewScreen),
+    View(Box<ViewScreen>),
     Form(FormScreen),
     Run(RunScreen),
 }
@@ -66,7 +66,7 @@ impl App {
 
     pub fn open_view(&mut self, name: &str) {
         if let Some(view) = self.find_view(name) {
-            let screen = ViewScreen::new(view.clone());
+            let screen = Box::new(ViewScreen::new(view.clone()));
             self.request_snapshot(&screen.view);
             self.screens.push(Screen::View(screen));
         }
@@ -205,13 +205,19 @@ impl App {
             Nav::None => {}
             Nav::Quit => self.quit = true,
             Nav::Back => {
-                if let Some(Screen::Run(_)) = self.screens.last()
-                    && let Some(cancel) = &self.cancel_run
-                {
-                    cancel.cancel();
-                    self.cancel_run = None;
+                let mut pop_form_too = false;
+                if let Some(Screen::Run(rs)) = self.screens.last() {
+                    if let Some(cancel) = &self.cancel_run {
+                        cancel.cancel();
+                        self.cancel_run = None;
+                    }
+                    // A finished run returns past its form, not into it.
+                    pop_form_too = rs.finished();
                 }
                 self.screens.pop();
+                if pop_form_too && matches!(self.screens.last(), Some(Screen::Form(_))) {
+                    self.screens.pop();
+                }
                 if self.screens.is_empty() {
                     self.quit = true;
                 }

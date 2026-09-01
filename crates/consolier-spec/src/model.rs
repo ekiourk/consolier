@@ -323,6 +323,25 @@ pub struct Param {
     pub choices_from: Option<Call>,
 }
 
+impl Param {
+    /// Enforce `pattern` on a candidate string value.
+    pub fn check_pattern(&self, value: &str) -> Result<(), String> {
+        let Some(pattern) = &self.pattern else {
+            return Ok(());
+        };
+        let re = regex_lite::Regex::new(pattern)
+            .map_err(|e| format!("param {:?}: invalid pattern: {e}", self.name))?;
+        if re.is_match(value) {
+            Ok(())
+        } else {
+            Err(format!(
+                "param {:?}: {value:?} does not match {pattern:?}",
+                self.name
+            ))
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ParamType {

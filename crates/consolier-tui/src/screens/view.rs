@@ -18,8 +18,16 @@ pub struct ViewScreen {
     last_refresh: Option<Instant>,
     fetching: bool,
     table_state: TableState,
-    /// Raw rows of the first table, for `row` in action params.
+    /// Displayed (filtered/sorted) rows of the focused table, for `row` in action params.
     table_items: Vec<Value>,
+    /// Original index of the selected displayed row — what `$selected` binds to.
+    selected_original: usize,
+    /// Does the focused table declare `filter: true`?
+    filterable: bool,
+    filter: String,
+    filter_editing: bool,
+    /// (column index, ascending); seeded from the table's `sort` column.
+    sort: Option<(usize, bool)>,
 }
 
 impl ViewScreen {
@@ -33,6 +41,11 @@ impl ViewScreen {
             fetching: true,
             table_state,
             table_items: Vec::new(),
+            selected_original: 0,
+            filterable: false,
+            filter: String::new(),
+            filter_editing: false,
+            sort: None,
         }
     }
 
@@ -57,6 +70,16 @@ impl ViewScreen {
         self.table_state.selected().unwrap_or(0)
     }
 
+    fn column_count(&self) -> usize {
+        fn find_table(node: &LayoutNode) -> Option<usize> {
+            if let Some(Widget::Table { columns, .. }) = &node.widget {
+                return Some(columns.len().max(1));
+            }
+            node.children.iter().find_map(find_table)
+        }
+        find_table(&self.view.layout).unwrap_or(1)
+    }
+
     fn selected_row(&self) -> Value {
         self.table_items
             .get(self.selected())
@@ -65,9 +88,49 @@ impl ViewScreen {
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
+        if self.filter_editing {
+            match key.code {
+                KeyCode::Esc => {
+                    self.filter.clear();
+                    self.filter_editing = false;
+                }
+                KeyCode::Enter => self.filter_editing = false,
+                KeyCode::Backspace => {
+                    self.filter.pop();
+                }
+                KeyCode::Char(c) => self.filter.push(c),
+                _ => {}
+            }
+            self.table_state.select(Some(0));
+            return Nav::None;
+        }
+        let action_key = |k: char| self.view.actions.iter().any(|a| a.key == k.to_string());
         match key.code {
+            KeyCode::Esc if !self.filter.is_empty() => {
+                self.filter.clear();
+                return Nav::None;
+            }
             KeyCode::Esc | KeyCode::Char('q') => return Nav::Back,
-            KeyCode::Char('r') if self.view.actions.iter().all(|a| a.key != "r") => {
+            KeyCode::Char('/') if self.filterable && !action_key('/') => {
+                self.filter_editing = true;
+                return Nav::None;
+            }
+            KeyCode::Char('s') if !self.table_items.is_empty() && !action_key('s') => {
+                let cols = self.column_count();
+                self.sort = Some(match self.sort {
+                    None => (0, true),
+                    Some((i, asc)) if i + 1 < cols => (i + 1, asc),
+                    Some((_, asc)) => (0, asc),
+                });
+                return Nav::None;
+            }
+            KeyCode::Char('S') if !action_key('S') => {
+                if let Some((i, asc)) = self.sort {
+                    self.sort = Some((i, !asc));
+                }
+                return Nav::None;
+            }
+            KeyCode::Char('r') if !action_key('r') => {
                 self.fetching = true;
                 return Nav::Refresh;
             }
@@ -119,6 +182,12 @@ impl ViewScreen {
         self.render_node(&layout, frame, main, &mut first_table);
 
         let mut hints = String::from(" esc back   jk move   r refresh");
+        if self.filterable {
+            hints.push_str("   / filter");
+        }
+        if !self.table_items.is_empty() {
+            hints.push_str("   s/S sort");
+        }
         for a in &self.view.actions {
             hints.push_str(&format!("   {} {}", a.key, a.run));
         }
@@ -166,15 +235,51 @@ impl ViewScreen {
             Widget::Table {
                 from,
                 columns,
+                filter,
+                sort,
                 highlight,
-                ..
             } => {
                 let value = data::resolve_from(from, &self.snapshot, selected);
-                let (cols, rows, items) = data::table_rows(&value, columns);
+                let (cols, mut rows, mut items) = data::table_rows(&value, columns);
+                let total = rows.len();
                 let is_focus = *first_table;
                 if is_focus {
-                    self.table_items = items.clone();
                     *first_table = false;
+                    self.filterable = *filter;
+                    if self.sort.is_none()
+                        && let Some(col) = sort
+                        && let Some(i) = cols.iter().position(|c| c == col)
+                    {
+                        self.sort = Some((i, true));
+                    }
+                    let mut order: Vec<usize> = (0..rows.len()).collect();
+                    if !self.filter.is_empty() {
+                        let needle = self.filter.to_lowercase();
+                        order.retain(|&i| {
+                            rows[i].iter().any(|c| c.to_lowercase().contains(&needle))
+                        });
+                    }
+                    if let Some((col, asc)) = self.sort {
+                        order.sort_by(|&a, &b| {
+                            let (a, b) = (
+                                rows[a].get(col).map(String::as_str).unwrap_or(""),
+                                rows[b].get(col).map(String::as_str).unwrap_or(""),
+                            );
+                            let ord = match (a.parse::<f64>(), b.parse::<f64>()) {
+                                (Ok(x), Ok(y)) => {
+                                    x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
+                                }
+                                _ => a.cmp(b),
+                            };
+                            if asc { ord } else { ord.reverse() }
+                        });
+                    }
+                    rows = order.iter().map(|&i| rows[i].clone()).collect();
+                    items = order.iter().map(|&i| items[i].clone()).collect();
+                    let sel = self.selected().min(rows.len().saturating_sub(1));
+                    self.table_state.select(Some(sel));
+                    self.selected_original = order.get(sel).copied().unwrap_or(0);
+                    self.table_items = items.clone();
                 }
                 let header = Row::new(cols.iter().map(|c| Cell::from(c.clone())))
                     .style(theme::title_style());
@@ -195,10 +300,24 @@ impl ViewScreen {
                     .collect();
                 let widths = vec![Constraint::Fill(1); cols.len().max(1)];
                 let count = rows.len();
+                let mut title = format!(" {from} ({count}/{total}) ");
+                if is_focus && (!self.filter.is_empty() || self.filter_editing) {
+                    title.push_str(&format!(
+                        "/{}{} ",
+                        self.filter,
+                        if self.filter_editing { "▌" } else { "" }
+                    ));
+                }
+                if let Some((col, asc)) = self.sort
+                    && is_focus
+                    && let Some(name) = cols.get(col)
+                {
+                    title.push_str(&format!("↕{name}{} ", if asc { "↑" } else { "↓" }));
+                }
                 let table = Table::new(rows, widths)
                     .header(header)
                     .row_highlight_style(theme::selected_style())
-                    .block(Block::bordered().title(format!(" {from} ({count}) ")));
+                    .block(Block::bordered().title(title));
                 if is_focus {
                     frame.render_stateful_widget(table, area, &mut self.table_state);
                 } else {

@@ -11,14 +11,19 @@ use crate::app::Nav;
 use crate::theme;
 
 struct Field {
-    name: String,
-    kind: ParamType,
-    required: bool,
-    doc: Option<String>,
-    choices: Vec<String>,
+    spec: consolier_spec::Param,
     /// Everything edits as text; coerced on submit.
     text: String,
     error: Option<String>,
+}
+
+impl Field {
+    fn name(&self) -> &str {
+        &self.spec.name
+    }
+    fn kind(&self) -> ParamType {
+        self.spec.kind
+    }
 }
 
 pub struct FormScreen {
@@ -40,11 +45,7 @@ impl FormScreen {
                     .or_else(|| p.default.as_ref().map(default_text))
                     .unwrap_or_default();
                 Field {
-                    name: p.name.clone(),
-                    kind: p.kind,
-                    required: p.required,
-                    doc: p.doc.clone(),
-                    choices: p.choices.clone(),
+                    spec: p.clone(),
                     text,
                     error: None,
                 }
@@ -70,12 +71,12 @@ impl FormScreen {
         for f in &mut self.fields {
             f.error = None;
             match coerce(f) {
-                Ok(Value::Null) if f.required => {
+                Ok(Value::Null) if f.spec.required => {
                     f.error = Some("required".into());
                     ok = false;
                 }
                 Ok(v) => {
-                    out.insert(f.name.clone(), v);
+                    out.insert(f.spec.name.clone(), v);
                 }
                 Err(e) => {
                     f.error = Some(e);
@@ -108,16 +109,17 @@ impl FormScreen {
             }
             KeyCode::Left | KeyCode::Right => {
                 if let Some(f) = self.fields.get_mut(i) {
-                    match f.kind {
+                    match f.kind() {
                         ParamType::Bool => f.text = toggle_bool(&f.text),
-                        ParamType::Choice if !f.choices.is_empty() => {
-                            let cur = f.choices.iter().position(|c| *c == f.text).unwrap_or(0);
+                        ParamType::Choice if !f.spec.choices.is_empty() => {
+                            let choices = &f.spec.choices;
+                            let cur = choices.iter().position(|c| *c == f.text).unwrap_or(0);
                             let next = if key.code == KeyCode::Right {
-                                (cur + 1) % f.choices.len()
+                                (cur + 1) % choices.len()
                             } else {
-                                (cur + f.choices.len() - 1) % f.choices.len()
+                                (cur + choices.len() - 1) % choices.len()
                             };
-                            f.text = f.choices[next].clone();
+                            f.text = choices[next].clone();
                         }
                         _ => {}
                     }
@@ -130,7 +132,7 @@ impl FormScreen {
             }
             KeyCode::Char(' ') => {
                 if let Some(f) = self.fields.get_mut(i) {
-                    match f.kind {
+                    match f.kind() {
                         ParamType::Bool => f.text = toggle_bool(&f.text),
                         _ => f.text.push(' '),
                     }
@@ -158,8 +160,8 @@ impl FormScreen {
             .fields
             .iter()
             .map(|f| {
-                let label = format!("{}{}", f.name, if f.required { " *" } else { "" });
-                let hint = match f.kind {
+                let label = format!("{}{}", f.name(), if f.spec.required { " *" } else { "" });
+                let hint = match f.kind() {
                     ParamType::Bool => " (←/→ toggles)",
                     ParamType::Choice => " (←/→ cycles)",
                     ParamType::Multichoice => " (comma-separated)",
@@ -203,7 +205,7 @@ impl FormScreen {
         let doc_text = self
             .fields
             .get(self.selected())
-            .and_then(|f| f.doc.clone())
+            .and_then(|f| f.spec.doc.clone())
             .or_else(|| self.procedure.doc.clone())
             .unwrap_or_default();
         frame.render_widget(
@@ -222,7 +224,7 @@ impl FormScreen {
 }
 
 fn mask(f: &Field) -> String {
-    if matches!(f.kind, ParamType::Secret) {
+    if matches!(f.kind(), ParamType::Secret) {
         "•".repeat(f.text.len())
     } else {
         f.text.clone()
@@ -257,8 +259,9 @@ fn coerce(f: &Field) -> Result<Value, String> {
     if raw.is_empty() {
         return Ok(Value::Null);
     }
-    match f.kind {
+    match f.kind() {
         ParamType::String | ParamType::Secret | ParamType::Path | ParamType::Duration => {
+            f.spec.check_pattern(raw)?;
             Ok(Value::String(raw.into()))
         }
         ParamType::Int => raw
@@ -274,10 +277,10 @@ fn coerce(f: &Field) -> Result<Value, String> {
             .map(Value::from)
             .map_err(|e| e.to_string()),
         ParamType::Choice => {
-            if f.choices.is_empty() || f.choices.iter().any(|c| c == raw) {
+            if f.spec.choices.is_empty() || f.spec.choices.iter().any(|c| c == raw) {
                 Ok(Value::String(raw.into()))
             } else {
-                Err(format!("must be one of {:?}", f.choices))
+                Err(format!("must be one of {:?}", f.spec.choices))
             }
         }
         ParamType::Multichoice => {
@@ -287,9 +290,10 @@ fn coerce(f: &Field) -> Result<Value, String> {
                 .filter(|s| !s.is_empty())
                 .collect();
             for i in &items {
-                if !f.choices.is_empty() && !f.choices.iter().any(|c| c == i) {
-                    return Err(format!("{i:?} is not one of {:?}", f.choices));
+                if !f.spec.choices.is_empty() && !f.spec.choices.iter().any(|c| c == i) {
+                    return Err(format!("{i:?} is not one of {:?}", f.spec.choices));
                 }
+                f.spec.check_pattern(i)?;
             }
             Ok(Value::from(items))
         }

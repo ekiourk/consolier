@@ -114,13 +114,9 @@ pub fn build_params(procedure: &Procedure, given: &[(String, String)]) -> anyhow
 }
 
 fn coerce(spec: &Param, raw: &str) -> anyhow::Result<Value> {
-    if let Some(pattern) = &spec.pattern {
-        // Full regex support arrives with the form layer; M1 accepts everything
-        // but still records the intent in the spec.
-        let _ = pattern;
-    }
     let v = match spec.kind {
         ParamType::String | ParamType::Secret | ParamType::Path | ParamType::Duration => {
+            spec.check_pattern(raw).map_err(|e| anyhow::anyhow!(e))?;
             Value::String(raw.to_string())
         }
         ParamType::Int => Value::from(raw.parse::<i64>()?),
@@ -134,6 +130,7 @@ fn coerce(spec: &Param, raw: &str) -> anyhow::Result<Value> {
             let items: Vec<&str> = raw.split(',').map(str::trim).collect();
             for i in &items {
                 check_choice(spec, i)?;
+                spec.check_pattern(i).map_err(|e| anyhow::anyhow!(e))?;
             }
             Value::from(items)
         }
