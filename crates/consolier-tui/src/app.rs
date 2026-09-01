@@ -123,6 +123,10 @@ pub struct App {
     pub konami: KonamiDetector,
     pub logs: Arc<LogBuffer>,
     pub logs_open: bool,
+    /// Focus: modal overlays (palette, confirm) always take keys; the drawer
+    /// is a COMPANION pane — visible and focused are separate states, so the
+    /// operator can watch logs while driving the screen underneath.
+    pub logs_focused: bool,
     pub logs_scroll: Option<usize>,
     /// Minimum level the drawer shows (DEBUG = everything in the buffer).
     pub logs_min_level: tracing::Level,
@@ -365,16 +369,33 @@ impl App {
         if key.kind != KeyEventKind::Press {
             return;
         }
-        // F12 toggles the log drawer from anywhere; while open it owns
-        // scrolling keys so the screen underneath stays put.
+        // F12 drives the drawer's visibility AND focus (the VS Code
+        // terminal-panel model): hidden -> open+focused; focused -> closed;
+        // open-but-blurred -> refocused. esc while focused releases focus and
+        // KEEPS the drawer open, so logs tail along while the screen
+        // underneath takes every key again.
         if key.code == KeyCode::F(12) {
-            self.logs_open = !self.logs_open;
+            match (self.logs_open, self.logs_focused) {
+                (false, _) => {
+                    self.logs_open = true;
+                    self.logs_focused = true;
+                }
+                (true, true) => {
+                    self.logs_open = false;
+                    self.logs_focused = false;
+                }
+                (true, false) => self.logs_focused = true,
+            }
             self.logs_scroll = None;
             return;
         }
-        if self.logs_open {
+        if self.logs_open && self.logs_focused {
             match key.code {
-                KeyCode::Esc => self.logs_open = false,
+                KeyCode::Esc => self.logs_focused = false,
+                KeyCode::Char('q') => {
+                    self.logs_open = false;
+                    self.logs_focused = false;
+                }
                 KeyCode::Up | KeyCode::Char('k') => {
                     let cur = self.logs_scroll.unwrap_or(self.logs.len());
                     self.logs_scroll = Some(cur.saturating_sub(1));
@@ -577,6 +598,7 @@ pub async fn run_tui(
         konami: KonamiDetector::default(),
         logs,
         logs_open: false,
+        logs_focused: false,
         logs_scroll: None,
         logs_min_level: tracing::Level::DEBUG,
         events_tx,

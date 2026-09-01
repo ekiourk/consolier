@@ -17,7 +17,7 @@ expression: "render(80, 24, |f| super::render(&mut app, f))"
 │                                  ││                                          │
 │                                  ││                                          │
 │                                  ││                                          │
-┌ logs (2/3 ≥WARN) — jk scroll, l level, G follow, F12/esc close ──────────────┐
+┌ logs (2/3 ≥WARN) — jk scroll, l level, G follow, esc release, F12/q close ───┐
 │12:34:56 WARN  view     exec "systemctl" exited with 1                        │
 │12:34:56 ERROR plugin   handshake with echo: closed stdout                    │
 │                                                                              │

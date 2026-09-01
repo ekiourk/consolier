@@ -75,6 +75,10 @@ fn render_log_drawer(app: &mut App, frame: &mut Frame) {
             ])
         })
         .collect();
+    // A blurred drawer never holds a scroll position: it is a tail.
+    if !app.logs_focused {
+        app.logs_scroll = None;
+    }
     let scrolled = if app.logs_scroll.is_some() {
         " (scrolled)"
     } else {
@@ -87,13 +91,19 @@ fn render_log_drawer(app: &mut App, frame: &mut Frame) {
     } else {
         format!("{}/{total} ≥{}", lines.len(), app.logs_min_level)
     };
+    let (border, hints) = if app.logs_focused {
+        (
+            Style::default().fg(theme::accent()),
+            "jk scroll, l level, G follow, esc release, F12/q close",
+        )
+    } else {
+        (Style::default().fg(theme::muted()), "F12 focus")
+    };
     frame.render_widget(
         Paragraph::new(body).block(
             Block::bordered()
-                .border_style(Style::default().fg(theme::accent()))
-                .title(format!(
-                    " logs ({filter}){scrolled} — jk scroll, l level, G follow, F12/esc close ",
-                )),
+                .border_style(border)
+                .title(format!(" logs ({filter}){scrolled} — {hints} ",)),
         ),
         drawer,
     );

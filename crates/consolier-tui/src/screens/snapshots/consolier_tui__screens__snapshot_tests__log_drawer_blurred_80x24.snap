@@ -1,0 +1,28 @@
+---
+source: crates/consolier-tui/src/screens/snapshot_tests.rs
+expression: "render(80, 24, |f| super::render(&mut app, f))"
+---
+┌ snapshot-deck ───────────────────┐┌──────────────────────────────────────────┐
+│Services                          ││procedure: restart-unit  (destructive)    │
+│  ◨ Units                         ││                                          │
+│  ⚠ restart-unit                  ││Restart a systemd unit and verify it comes│
+│  ▸ journal-errors                ││back active.                              │
+│                                  ││                                          │
+│                                  ││                                          │
+│                                  ││                                          │
+│                                  ││                                          │
+│                                  ││                                          │
+│                                  ││                                          │
+│                                  ││                                          │
+│                                  ││                                          │
+│                                  ││                                          │
+│                                  ││                                          │
+┌ logs (3 ≥DEBUG) — F12 focus ─────────────────────────────────────────────────┐
+│12:34:56 INFO  run      started procedure=restart-unit                        │
+│12:34:56 WARN  view     exec "systemctl" exited with 1                        │
+│12:34:56 ERROR plugin   handshake with echo: closed stdout                    │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+└──────────────────────────────────────────────────────────────────────────────┘

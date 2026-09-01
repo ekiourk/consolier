@@ -352,6 +352,7 @@ fn spec_easter_egg_via_konami() {
         konami: Default::default(),
         logs: Default::default(),
         logs_open: false,
+        logs_focused: false,
         logs_scroll: None,
         logs_min_level: tracing::Level::DEBUG,
         events_tx,
@@ -447,6 +448,7 @@ async fn paramless_procedure_skips_the_form() {
         konami: Default::default(),
         logs: Default::default(),
         logs_open: false,
+        logs_focused: false,
         logs_scroll: None,
         logs_min_level: tracing::Level::DEBUG,
         events_tx,
@@ -524,6 +526,7 @@ fn log_drawer_overlay() {
         konami: Default::default(),
         logs,
         logs_open: true,
+        logs_focused: true,
         logs_scroll: None,
         logs_min_level: tracing::Level::DEBUG,
         events_tx,
@@ -542,6 +545,32 @@ fn log_drawer_overlay() {
         "log_drawer_warn_80x24",
         render(80, 24, |f| super::render(&mut app, f))
     );
+
+    // esc releases focus: the drawer stays open as a tail while the home
+    // screen underneath takes keys again (j moves its selection, not the
+    // drawer scroll).
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    app.logs_min_level = tracing::Level::DEBUG;
+    app.on_key(KeyEvent::from(KeyCode::Esc));
+    assert!(
+        app.logs_open && !app.logs_focused,
+        "esc must blur, not close"
+    );
+    assert!(
+        matches!(app.screens.last(), Some(Screen::Home(_))),
+        "home underneath"
+    );
+    app.on_key(KeyEvent::from(KeyCode::Char('j')));
+    insta::assert_snapshot!(
+        "log_drawer_blurred_80x24",
+        render(80, 24, |f| super::render(&mut app, f))
+    );
+
+    // F12 refocuses; F12 again closes.
+    app.on_key(KeyEvent::from(KeyCode::F(12)));
+    assert!(app.logs_focused, "F12 must refocus a blurred drawer");
+    app.on_key(KeyEvent::from(KeyCode::F(12)));
+    assert!(!app.logs_open, "F12 on a focused drawer must close it");
 }
 
 #[test]
@@ -560,6 +589,7 @@ fn palette_and_confirm_overlays() {
         konami: Default::default(),
         logs: Default::default(),
         logs_open: false,
+        logs_focused: false,
         logs_scroll: None,
         logs_min_level: tracing::Level::DEBUG,
         events_tx,
