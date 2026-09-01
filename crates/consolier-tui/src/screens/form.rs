@@ -3,7 +3,6 @@ use indexmap::IndexMap;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::layout::{Constraint, Layout};
-use ratatui::text::Line;
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Wrap};
 use serde_json::Value;
 
@@ -269,7 +268,7 @@ impl FormScreen {
                     .unwrap_or_default()
             });
         frame.render_widget(
-            Paragraph::new(Line::from(doc_text))
+            Paragraph::new(doc_text)
                 .wrap(Wrap { trim: false })
                 .block(Block::bordered()),
             doc,
