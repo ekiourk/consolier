@@ -358,6 +358,7 @@ fn load_checked(
             }
         }
     }
+    consolier::absolutize_connection_paths(&mut deck);
     let secrets = consolier::resolve_deck_secrets(&mut deck, &mut profile)?;
     Ok((deck, profile, consolier_core::Redactor::new(secrets)))
 }

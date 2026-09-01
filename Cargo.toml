@@ -22,6 +22,8 @@ jaq-json = { version = "1", features = ["serde_json"] }
 jaq-std = "2"
 minijinja = "2"
 minisign-verify = "0.2"
+prost = "0.13"
+prost-reflect = { version = "0.15", features = ["serde"] }
 ratatui = "0.30"
 regex-lite = "0.1"
 schemars = { version = "1", features = ["indexmap2"] }
@@ -41,6 +43,8 @@ kube = { version = "1", default-features = false, features = ["client", "rustls-
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = "1"
+tonic = { version = "0.13", features = ["tls-ring", "router"] }
+tonic-health = "0.13"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "time", "sync", "io-util", "net", "signal"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tokio-util = "0.7"

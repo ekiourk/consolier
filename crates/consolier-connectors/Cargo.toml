@@ -7,12 +7,13 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-default = ["exec", "net", "http", "sql", "kubernetes"]
+default = ["exec", "net", "http", "sql", "kubernetes", "grpc"]
 exec = []
 net = ["dep:hickory-resolver", "dep:reqwest", "dep:rustls", "dep:rustls-pki-types", "dep:tokio-rustls", "dep:x509-parser"]
 http = ["dep:reqwest"]
 sql = ["dep:sqlx"]
 kubernetes = ["dep:kube", "dep:k8s-openapi", "dep:http"]
+grpc = ["dep:tonic", "dep:tonic-health", "dep:prost", "dep:prost-reflect", "dep:http"]
 
 [dependencies]
 async-trait = { workspace = true }
@@ -26,15 +27,22 @@ kube = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 rustls-pki-types = { workspace = true, optional = true }
+prost = { workspace = true, optional = true }
+prost-reflect = { workspace = true, optional = true }
 serde_json = { workspace = true }
 sqlx = { workspace = true, optional = true }
+tonic = { workspace = true, optional = true }
+tonic-health = { workspace = true, optional = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true, optional = true }
 x509-parser = { workspace = true, optional = true }
 
 [dev-dependencies]
+protox = "0.8"
+tokio-stream = "0.1"
 tokio = { workspace = true }
 tokio-util = { workspace = true }
+tonic-health = { workspace = true }
 
 [lints]
 workspace = true

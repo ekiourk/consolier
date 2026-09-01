@@ -149,6 +149,27 @@ fn check_choice(spec: &Param, value: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Connection file paths (`descriptor_set`, `ca_bundle`) resolve relative to
+/// the deck directory, so a deck is copyable as a unit.
+pub fn absolutize_connection_paths(deck: &mut Deck) {
+    let root = deck.root.clone();
+    for conn in deck.meta.connections.values_mut() {
+        use consolier_spec::Connection;
+        let fix = |p: &mut Option<String>| {
+            if let Some(path) = p
+                && !std::path::Path::new(path).is_absolute()
+            {
+                *path = root.join(&*path).display().to_string();
+            }
+        };
+        match conn {
+            Connection::Grpc { descriptor_set, .. } => fix(descriptor_set),
+            Connection::Http { ca_bundle, .. } => fix(ca_bundle),
+            _ => {}
+        }
+    }
+}
+
 /// Resolve `${env:}` / `${file:}` / `${cmd:}` refs in connections and profile.
 /// Returns the resolved secret values for redaction.
 pub fn resolve_deck_secrets(

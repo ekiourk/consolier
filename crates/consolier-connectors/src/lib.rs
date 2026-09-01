@@ -3,6 +3,8 @@
 
 #[cfg(feature = "exec")]
 mod exec;
+#[cfg(feature = "grpc")]
+mod grpc;
 #[cfg(feature = "http")]
 mod http_conn;
 #[cfg(feature = "kubernetes")]
@@ -28,5 +30,7 @@ pub fn builtin_registry() -> Registry {
     registry.register(std::sync::Arc::new(sql::SqlConnector));
     #[cfg(feature = "kubernetes")]
     registry.register(std::sync::Arc::new(k8s::KubernetesConnector));
+    #[cfg(feature = "grpc")]
+    registry.register(std::sync::Arc::new(grpc::GrpcConnector));
     registry
 }
