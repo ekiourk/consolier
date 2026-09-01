@@ -18,12 +18,15 @@ jaq-core = "2"
 jaq-json = { version = "1", features = ["serde_json"] }
 jaq-std = "2"
 minijinja = "2"
+minisign-verify = "0.2"
 ratatui = "0.30"
 regex-lite = "0.1"
 schemars = { version = "1", features = ["indexmap2"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+semver = "1"
 serde_path_to_error = "0.1"
+sha2 = "0.10"
 serde_yaml_ng = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring", "postgres", "sqlite", "json", "chrono", "uuid"] }
 thiserror = "2"
@@ -44,6 +47,7 @@ consolier-connectors = { path = "crates/consolier-connectors" }
 consolier-tui = { path = "crates/consolier-tui" }
 consolier-plugin = { path = "crates/consolier-plugin" }
 consolier-plugin-sdk = { path = "crates/consolier-plugin-sdk" }
+consolier-registry = { path = "crates/consolier-registry" }
 
 consolier-spec = { path = "crates/consolier-spec" }
 consolier-expr = { path = "crates/consolier-expr" }

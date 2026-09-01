@@ -1,0 +1,59 @@
+// The consolier plugin CONTRACT, transport-independent.
+//
+// Today only the stdio transport implements it (newline-delimited JSON,
+// crates/consolier-plugin/src/proto.rs). A WASM host binds this same world
+// via the component model with no spec or protocol changes — that is why it
+// is written down here even though nothing compiles it yet.
+
+package consolier:plugin@0.1.0;
+
+interface types {
+    /// JSON value, encoded as a string on this boundary.
+    type json = string;
+
+    record connector-spec {
+        name: string,
+        doc: string,
+        ops: list<string>,
+        config-schema: json,
+        request-schema: json,
+    }
+
+    /// Declared capabilities: shown at approval time under stdio,
+    /// sandbox-enforced under WASM.
+    record permissions {
+        network: list<string>,
+        fs: list<string>,
+        exec: bool,
+        connectors: list<string>,
+    }
+
+    record manifest {
+        name: string,
+        version: string,
+        protocol-version: u32,
+        connectors: list<connector-spec>,
+        permissions: permissions,
+    }
+
+    /// One streamed event during execute (v1: lines only).
+    record stream-event {
+        line: string,
+    }
+}
+
+interface plugin {
+    use types.{json, manifest, stream-event};
+
+    describe: func() -> manifest;
+    validate-config: func(connector: string, config: json) -> result<_, string>;
+
+    /// Execute one op. Events stream to the host; the final value is the
+    /// step result (should carry `success: bool`).
+    execute: func(connector: option<string>, op: string, request: json) -> result<json, string>;
+    cancel: func(id: u64);
+}
+
+world consolier-plugin {
+    export plugin;
+}

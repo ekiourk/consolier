@@ -84,10 +84,64 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum PluginCmd {
+    /// Install a plugin from the registry (verified: sha256 + minisign).
+    Install {
+        /// `name` or `name@version`.
+        name: String,
+        #[command(flatten)]
+        repo: RepoArgs,
+    },
+    /// Remove an installed plugin.
+    Remove { name: String },
+    /// Reinstall every installed plugin whose registry `latest` is newer.
+    Update {
+        #[command(flatten)]
+        repo: RepoArgs,
+    },
+    /// Copy the whole registry into a directory (the air-gap transfer unit).
+    Mirror {
+        dir: PathBuf,
+        #[command(flatten)]
+        repo: RepoArgs,
+    },
     /// Review a plugin's declared permissions and allow it to run.
     Approve { name: String },
     /// Installed and approved plugins.
     List,
+}
+
+#[derive(clap::Args)]
+struct RepoArgs {
+    /// Registry URL or path (or $CONSOLIER_PLUGIN_REPOSITORY).
+    #[arg(long)]
+    repository: Option<String>,
+    /// minisign public key, base64 (repeatable; or $CONSOLIER_PLUGIN_PUBKEY).
+    #[arg(long = "pubkey")]
+    pubkeys: Vec<String>,
+    /// Skip signature verification (sha256 is still checked).
+    #[arg(long)]
+    allow_unsigned: bool,
+}
+
+impl RepoArgs {
+    fn resolve(self) -> anyhow::Result<(consolier_registry::Repo, consolier_registry::Verifier)> {
+        let repo = self
+            .repository
+            .or_else(|| std::env::var("CONSOLIER_PLUGIN_REPOSITORY").ok())
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "no registry configured: --repository or $CONSOLIER_PLUGIN_REPOSITORY"
+                )
+            })?;
+        let mut pubkeys = self.pubkeys;
+        if pubkeys.is_empty()
+            && let Ok(k) = std::env::var("CONSOLIER_PLUGIN_PUBKEY")
+        {
+            pubkeys.push(k);
+        }
+        let verifier = consolier_registry::Verifier::new(&pubkeys, self.allow_unsigned)?;
+        Ok((consolier_registry::Repo(repo), verifier))
+    }
 }
 
 fn parse_kv(s: &str) -> Result<(String, String), String> {
@@ -155,7 +209,44 @@ fn run() -> anyhow::Result<ExitCode> {
 }
 
 async fn cmd_plugin(cmd: PluginCmd) -> anyhow::Result<ExitCode> {
+    let data_dir = consolier_plugin::plugin_data_dir()
+        .ok_or_else(|| anyhow::anyhow!("cannot locate the plugin directory (no HOME)"))?;
     match cmd {
+        PluginCmd::Install { name, repo } => {
+            let (repo, verifier) = repo.resolve()?;
+            let (name, version) = match name.split_once('@') {
+                Some((n, v)) => (n.to_string(), Some(v.to_string())),
+                None => (name, None),
+            };
+            let (binary, version) =
+                consolier_registry::install(&repo, &verifier, &name, version.as_deref(), &data_dir)
+                    .await?;
+            println!("installed {name} {version} at {}", binary.display());
+            println!("next: review and approve it with `consolier plugin approve {name}`");
+            Ok(ExitCode::SUCCESS)
+        }
+        PluginCmd::Remove { name } => {
+            consolier_registry::remove(&data_dir, &name)?;
+            println!("removed {name}");
+            Ok(ExitCode::SUCCESS)
+        }
+        PluginCmd::Update { repo } => {
+            let (repo, verifier) = repo.resolve()?;
+            let updated = consolier_registry::update(&repo, &verifier, &data_dir).await?;
+            if updated.is_empty() {
+                println!("everything is current");
+            }
+            for (name, from, to) in updated {
+                println!("updated {name}: {from} -> {to}");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        PluginCmd::Mirror { dir, repo } => {
+            let (repo, _) = repo.resolve()?;
+            let files = consolier_registry::mirror(&repo, &dir).await?;
+            println!("mirrored {files} file(s) into {}", dir.display());
+            Ok(ExitCode::SUCCESS)
+        }
         PluginCmd::Approve { name } => {
             let Some(binary) = consolier_plugin::PluginManager::find_binary(&name) else {
                 anyhow::bail!(
