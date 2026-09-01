@@ -10,5 +10,5 @@ New here? Start with the [Quickstart](QUICKSTART.md), then skim
 [Philosophy](PHILOSOPHY.md) to know what the tool will and will not do.
 
 These pages are the only place documentation is written. They render as this
-book, inside the application itself (press `F1`), and as the source for the
+book, inside the application itself (press `?`), and as the source for the
 release's man page.

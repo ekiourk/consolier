@@ -45,7 +45,9 @@ impl HelpScreen {
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
         let lines = self.current().1.lines().count();
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') | KeyCode::F(1) => return Nav::Back,
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?') | KeyCode::F(1) => {
+                return Nav::Back;
+            }
             KeyCode::Left | KeyCode::Char('h') | KeyCode::BackTab => {
                 let i = self.page.selected().unwrap_or(0);
                 self.page.select(Some(i.saturating_sub(1)));

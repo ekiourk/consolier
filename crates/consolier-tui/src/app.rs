@@ -421,8 +421,16 @@ impl App {
             }
             return;
         }
-        // F1: the manual, from anywhere (toggles off when already open).
-        if key.code == KeyCode::F(1) && !matches!(self.screens.last(), Some(Screen::Help(_))) {
+        // `?` is the help key (F1 works too, in terminals that pass it
+        // through). `?` stays typeable wherever text input is live: forms,
+        // the palette, a view's filter line.
+        let typing = match self.screens.last() {
+            Some(Screen::Form(_)) => true,
+            Some(Screen::View(v)) => v.is_typing(),
+            _ => false,
+        };
+        let help_key = key.code == KeyCode::F(1) || (key.code == KeyCode::Char('?') && !typing);
+        if help_key && !matches!(self.screens.last(), Some(Screen::Help(_))) {
             tracing::debug!(target: "ui", "open help");
             self.screens.push(Screen::Help(HelpScreen::new()));
             return;

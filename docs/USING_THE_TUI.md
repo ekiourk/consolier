@@ -31,7 +31,7 @@ aborts on failure and skips destructive procedures; `e` exports the report.
 |-----|--------|
 | `ctrl+p` or `/` (home) | fuzzy palette: jump to any view or procedure |
 | `a` (home) | run every procedure of the selected section |
-| `F1` | this manual |
+| `?` (or `F1`) | this manual; `?` types normally inside forms and filters |
 | `F12` | log drawer (see below) |
 | `esc` | back / cancel / release focus |
 | `q` | quit (home) / back elsewhere |

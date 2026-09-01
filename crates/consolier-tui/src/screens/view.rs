@@ -125,6 +125,11 @@ impl ViewScreen {
         }
     }
 
+    /// True while the filter line is capturing typed characters.
+    pub fn is_typing(&self) -> bool {
+        self.filter_editing
+    }
+
     pub fn refresh_due(&mut self, every: std::time::Duration) -> bool {
         if self.fetching {
             return false;

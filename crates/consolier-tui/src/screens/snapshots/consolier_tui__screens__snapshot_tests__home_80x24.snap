@@ -25,4 +25,4 @@ expression: "render(80, 24, |f| screen.render(f))"
 │                                  ││                                          │
 │                                  ││                                          │
 └──────────────────────────────────┘└──────────────────────────────────────────┘
- ↑↓/jk move   enter open   a run-all section   / palette   F12 logs   F1 help
+ ↑↓/jk move   enter open   a run-all section   / palette   F12 logs   ? help   q

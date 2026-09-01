@@ -659,6 +659,53 @@ fn help_screen() {
 }
 
 #[test]
+fn question_mark_opens_help_except_while_typing() {
+    use crate::app::{App, Screen};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    let deck = deck();
+    let (events_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App {
+        deck: std::sync::Arc::new(deck),
+        profile: std::sync::Arc::new(json!({})),
+        registry: consolier_core::Registry::default(),
+        redact: consolier_core::Redactor::new(vec![]),
+        screens: Vec::new(),
+        confirm: None,
+        palette: None,
+        konami: Default::default(),
+        logs: Default::default(),
+        logs_open: false,
+        logs_focused: false,
+        logs_scroll: None,
+        logs_min_level: tracing::Level::DEBUG,
+        events_tx,
+        cancel_run: None,
+        quit: false,
+    };
+    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+
+    // On home, `?` opens the manual; `?` again closes it.
+    app.on_key(KeyEvent::from(KeyCode::Char('?')));
+    assert!(
+        matches!(app.screens.last(), Some(Screen::Help(_))),
+        "? must open help"
+    );
+    app.on_key(KeyEvent::from(KeyCode::Char('?')));
+    assert!(
+        matches!(app.screens.last(), Some(Screen::Home(_))),
+        "? must close help"
+    );
+
+    // In a form, `?` is a typed character, not the help key.
+    app.open_form("restart-unit", &Default::default());
+    app.on_key(KeyEvent::from(KeyCode::Char('?')));
+    assert!(
+        matches!(app.screens.last(), Some(Screen::Form(_))),
+        "? while typing must stay in the form"
+    );
+}
+
+#[test]
 fn palette_and_confirm_overlays() {
     use crate::app::{App, Confirm, Palette, Screen};
     let deck = deck();
