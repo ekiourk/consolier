@@ -461,6 +461,8 @@ async fn run_call_once(
         if call_ctx.cancel.is_cancelled() {
             return (Verdict::Error, Some("cancelled".into()), Value::Null);
         }
+        tracing::debug!(target: "call", kind = %connector.kind(), attempt, "executing");
+        let call_started = std::time::Instant::now();
         let fut = connector.execute(payload.clone(), call_ctx);
         let outcome = match call_ctx.timeout {
             Some(t) => match tokio::time::timeout(t, fut).await {
@@ -473,6 +475,8 @@ async fn run_call_once(
         last = match outcome {
             Ok(mut result) => {
                 let ok = call_success(&result);
+                tracing::debug!(target: "call", kind = %connector.kind(), ok,
+                    ms = call_started.elapsed().as_millis() as u64, "returned");
                 // A failed call keeps its own error; transform only shapes successes.
                 if let Some(t) = &step.transform
                     && ok

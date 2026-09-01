@@ -124,6 +124,8 @@ pub struct App {
     pub logs: Arc<LogBuffer>,
     pub logs_open: bool,
     pub logs_scroll: Option<usize>,
+    /// Minimum level the drawer shows (DEBUG = everything in the buffer).
+    pub logs_min_level: tracing::Level,
     pub events_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
     pub cancel_run: Option<CancellationToken>,
     pub quit: bool,
@@ -146,6 +148,7 @@ impl App {
     }
 
     pub fn open_view(&mut self, name: &str) {
+        tracing::debug!(target: "ui", view = %name, "open view");
         if let Some(view) = self.find_view(name) {
             let screen = Box::new(ViewScreen::new(view.clone()));
             self.request_snapshot(&screen.view);
@@ -157,6 +160,7 @@ impl App {
         let Some(p) = self.find_procedure(procedure) else {
             return;
         };
+        tracing::debug!(target: "ui", procedure = %p.name, params = p.params.len(), "open form");
         // The form exists to collect and review params; with none to collect,
         // run straight away (the confirm dialog still guards destructive).
         if p.params.is_empty() {
@@ -196,6 +200,7 @@ impl App {
             return;
         };
         if p.destructive && !confirmed {
+            tracing::debug!(target: "ui", procedure = %procedure, "confirm armed (destructive)");
             self.confirm = Some(Confirm {
                 message: format!("Run destructive procedure {procedure}?"),
                 procedure,
@@ -379,12 +384,23 @@ impl App {
                     self.logs_scroll = (next < self.logs.len()).then_some(next);
                 }
                 KeyCode::End | KeyCode::Char('G') => self.logs_scroll = None,
+                KeyCode::Char('l') => {
+                    use tracing::Level;
+                    self.logs_min_level = match self.logs_min_level {
+                        Level::DEBUG | Level::TRACE => Level::INFO,
+                        Level::INFO => Level::WARN,
+                        Level::WARN => Level::ERROR,
+                        Level::ERROR => Level::DEBUG,
+                    };
+                    self.logs_scroll = None;
+                }
                 _ => {}
             }
             return;
         }
         // The easter egg watches every key, everywhere, without consuming any.
         if self.konami.feed(key.code) && !matches!(self.screens.last(), Some(Screen::Spec(_))) {
+            tracing::info!(target: "ui", "🥚 the spec viewer has been found");
             self.screens.push(Screen::Spec(SpecScreen::new(&self.deck)));
             return;
         }
@@ -463,6 +479,7 @@ impl App {
             Nav::None => {}
             Nav::Quit => self.quit = true,
             Nav::Back => {
+                tracing::debug!(target: "ui", depth = self.screens.len(), "back");
                 let mut pop_form_too = false;
                 match self.screens.last() {
                     Some(Screen::Run(rs)) => {
@@ -561,6 +578,7 @@ pub async fn run_tui(
         logs,
         logs_open: false,
         logs_scroll: None,
+        logs_min_level: tracing::Level::DEBUG,
         events_tx,
         cancel_run: None,
         quit: false,

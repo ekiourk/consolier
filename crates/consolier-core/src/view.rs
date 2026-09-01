@@ -20,6 +20,7 @@ pub async fn snapshot_view(
             .collect::<serde_json::Map<String, Value>>(),
     });
 
+    let started = std::time::Instant::now();
     let mut out = IndexMap::new();
     for (name, call) in &view.sources {
         let mut value = run_source(registry, deck, call, &ctx).await;
@@ -31,6 +32,8 @@ pub async fn snapshot_view(
         }
         out.insert(name.clone(), value);
     }
+    tracing::debug!(target: "view", view = %view.name, sources = out.len(),
+        ms = started.elapsed().as_millis() as u64, "refreshed");
     out
 }
 
@@ -125,13 +128,15 @@ pub async fn fetch_choices(
         },
         other => vec![other.clone()],
     };
-    Ok(items
+    let options: Vec<String> = items
         .into_iter()
         .map(|v| match v {
             Value::String(s) => s,
             other => other.to_string(),
         })
-        .collect())
+        .collect();
+    tracing::debug!(target: "choices", count = options.len(), "fetched");
+    Ok(options)
 }
 
 fn render(value: &mut Value, ctx: &Value) -> Result<(), String> {

@@ -49,7 +49,10 @@ fn render_log_drawer(app: &mut App, frame: &mut Frame) {
     );
     frame.render_widget(Clear, drawer);
 
-    let lines = app.logs.snapshot();
+    // tracing orders levels by verbosity: ERROR < WARN < INFO < DEBUG.
+    let mut lines = app.logs.snapshot();
+    let total = lines.len();
+    lines.retain(|l| l.level <= app.logs_min_level);
     let visible = drawer.height.saturating_sub(2) as usize;
     let (start, end) = crate::screens::run::scroll_window(app.logs_scroll, lines.len(), visible);
     if let Some(s) = app.logs_scroll.as_mut() {
@@ -77,13 +80,17 @@ fn render_log_drawer(app: &mut App, frame: &mut Frame) {
     } else {
         ""
     };
+    let filter = if app.logs_min_level == tracing::Level::DEBUG {
+        format!("{}", lines.len())
+    } else {
+        format!("{}/{total} ≥{}", lines.len(), app.logs_min_level)
+    };
     frame.render_widget(
         Paragraph::new(body).block(
             Block::bordered()
                 .border_style(Style::default().fg(theme::accent()))
                 .title(format!(
-                    " logs ({}){scrolled} — jk scroll, G follow, F12/esc close ",
-                    lines.len()
+                    " logs ({filter}){scrolled} — jk scroll, l level, G follow, F12/esc close ",
                 )),
         ),
         drawer,

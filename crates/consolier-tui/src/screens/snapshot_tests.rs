@@ -353,6 +353,7 @@ fn spec_easter_egg_via_konami() {
         logs: Default::default(),
         logs_open: false,
         logs_scroll: None,
+        logs_min_level: tracing::Level::DEBUG,
         events_tx,
         cancel_run: None,
         quit: false,
@@ -447,6 +448,7 @@ async fn paramless_procedure_skips_the_form() {
         logs: Default::default(),
         logs_open: false,
         logs_scroll: None,
+        logs_min_level: tracing::Level::DEBUG,
         events_tx,
         cancel_run: None,
         quit: false,
@@ -523,6 +525,7 @@ fn log_drawer_overlay() {
         logs,
         logs_open: true,
         logs_scroll: None,
+        logs_min_level: tracing::Level::DEBUG,
         events_tx,
         cancel_run: None,
         quit: false,
@@ -530,6 +533,13 @@ fn log_drawer_overlay() {
     app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
     insta::assert_snapshot!(
         "log_drawer_80x24",
+        render(80, 24, |f| super::render(&mut app, f))
+    );
+
+    // `l` cycles the minimum level; at ≥WARN only warn+error remain.
+    app.logs_min_level = tracing::Level::WARN;
+    insta::assert_snapshot!(
+        "log_drawer_warn_80x24",
         render(80, 24, |f| super::render(&mut app, f))
     );
 }
@@ -551,6 +561,7 @@ fn palette_and_confirm_overlays() {
         logs: Default::default(),
         logs_open: false,
         logs_scroll: None,
+        logs_min_level: tracing::Level::DEBUG,
         events_tx,
         cancel_run: None,
         quit: false,

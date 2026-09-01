@@ -161,6 +161,7 @@ impl PluginHandle {
         cancel: Option<&CancellationToken>,
     ) -> Result<Value, HostError> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        tracing::debug!(target: "plugin", plugin = %self.name, id, method, "request");
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.pending.lock().await.insert(id, tx);
         self.send(&HostMsg {
@@ -196,8 +197,14 @@ impl PluginHandle {
                 }) => on_line(&ev.line),
                 Some(PluginMsg {
                     result: Some(v), ..
-                }) => return Ok(v),
-                Some(PluginMsg { error: Some(e), .. }) => return Err(HostError::Failed(e)),
+                }) => {
+                    tracing::debug!(target: "plugin", plugin = %self.name, id, "ok");
+                    return Ok(v);
+                }
+                Some(PluginMsg { error: Some(e), .. }) => {
+                    tracing::debug!(target: "plugin", plugin = %self.name, id, error = %e, "failed");
+                    return Err(HostError::Failed(e));
+                }
                 Some(_) => {}
             }
         }
