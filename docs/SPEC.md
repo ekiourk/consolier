@@ -18,14 +18,15 @@ service endpoint, or a plugin.
 | `includes` | globs for section files |
 | `profiles` | named overlays; `defaults` is the base, `--profile X` deep-merges X over it |
 | `connections` | named typed endpoints (below) |
-| `requires` | `{plugins: [...], env: [...], commands: [...]}` — refused/skipped when missing |
+| `requires` | `{plugins: [...], env: [...], commands: [...]}`; missing entries refuse the deck or skip the procedure |
 | `theme` | `{palette: {ok/warn/fail/skip/muted/accent: color}}` |
 
 Connections: `kubernetes` (context, namespace, kubeconfig), `postgres` (url),
 `sqlite` (path), `http` (base_url, headers, bearer, ca_bundle), `grpc`
 (endpoint, tls, descriptor_set). Relative `descriptor_set`/`ca_bundle` paths
 are deck-relative. Any string may use `${env:VAR}`, `${file:/path}`,
-`${cmd:command}` — resolved once at load, redacted everywhere after.
+`${cmd:command}`: consolier resolves them once at load and redacts them
+everywhere after.
 
 ## Sections
 
@@ -38,21 +39,23 @@ procedures: [...]
 
 ## Views
 
-A view = named `sources` (connector calls, refreshed together) + a `layout`
-tree + row-aware `actions`.
+A view has named `sources` (connector calls, refreshed together), a `layout`
+tree, and row-aware `actions`.
 
 - `refresh`: `manual` or a duration (`5s`).
 - `layout`: nested `{direction, size, children}` splits; leaves are widgets.
   `size` is `"60%"` or a cell count; unsized nodes share the remainder.
 - widget `from` bindings are `source-name [| jq]`; the jq half sees
-  `$selected` (the focused table's selected ORIGINAL row index).
+  `$selected`, the focused table's selected row index in the original
+  (pre-filter, pre-sort) source array.
 - widgets: `table` (columns, filter, sort, highlight `{when: jq-over-row,
   style: token}`), `keyvalue`, `log` (follow), `text`/`markdown`, `gauge`
   (max, label), `sparkline`/`chart` (history N, fed each refresh), `tree`,
   `status` (`assert` jq over the sources object → OK/WARN/FAIL badge),
   `tabs` (`[{name, layout}]`).
 - actions: `{key, run: procedure-name, params: {k: "{{ row.field }}"},
-  confirm}` — opens the procedure's form prefilled from the selected row.
+  confirm}`. Pressing the key opens the procedure's form, prefilled from the
+  selected row.
 
 ## Procedures
 
@@ -70,7 +73,8 @@ tree + row-aware `actions`.
 
 Params: `{name, type, required, default, pattern, doc, choices, choices_from}`
 with types `string int float bool duration choice multichoice secret path`.
-Forms are generated from them; `secret` values are masked and redacted.
+consolier generates the form from them, and masks and redacts `secret`
+values.
 
 Steps: exactly one connector call (`exec`/`net`/`http`/`kubernetes`/`sql`/
 `grpc`/`plugin`) or a bare `assert`, plus modifiers:

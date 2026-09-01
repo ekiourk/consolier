@@ -20,9 +20,10 @@ consolier --deck mydeck            # the TUI
 
 In the TUI: `↑↓`/`jk` move, `enter` opens, `ctrl+p` jumps anywhere,
 `a` runs a whole section, `q` quits. On a view: `r` refreshes, `/` filters
-tables, `s`/`S` sorts, action keys are listed in the bottom bar.
+tables, `s`/`S` sorts, and the bottom bar lists the action keys.
 
-Headless — same deck, CI-ready exit codes (0 OK/WARN, 1 FAIL, 2 ERROR):
+The same deck runs headless, with CI-ready exit codes (0 OK/WARN, 1 FAIL,
+2 ERROR):
 
 ```sh
 consolier run ping --deck mydeck --param host=example.com
@@ -33,8 +34,8 @@ consolier run --section Welcome --deck mydeck --junit report.xml
 
 `consolier deck new host --template linux-host` scaffolds the complete
 dogfood deck: systemd units with restart/stop/log actions, disks, network
-checks (dns/tcp/tls expiry), pending updates, journal — all from YAML you can
-read in ten minutes and edit in one.
+checks (dns/tcp/tls expiry), pending updates, journal. All of it comes from
+YAML you can read in ten minutes and edit in one.
 
 ## Point it at your own systems
 
@@ -47,6 +48,6 @@ connections:
   cluster: {type: kubernetes, context: prod}
 ```
 
-`${env:}` / `${file:}` / `${cmd:}` values are resolved at load and redacted
-from every output and report. See docs/SPEC.md for the whole spec,
+consolier resolves `${env:}` / `${file:}` / `${cmd:}` values at load and
+redacts them from every output and report. See docs/SPEC.md for the whole spec,
 docs/PLUGINS.md for extending consolier with plugins in any language.

@@ -47,7 +47,7 @@ Rules:
 - Every request gets exactly one `result` or `error` line, after any `stream` lines.
 - `{"method":"cancel","params":{"id":N}}` (no id) asks to stop request N; still answer it.
 - `{"method":"shutdown"}` means exit.
-- Result values should carry `success: bool` — the runner fails the step when false.
+- Result values should carry `success: bool`: the runner fails the step when it is false.
 
 ## A complete Python plugin
 
@@ -87,8 +87,8 @@ for line in sys.stdin:
 
 ## The registry
 
-A registry is a static tree — a directory or an http(s) prefix; mirroring for
-an air gap is `consolier plugin mirror <dir>` and pointing
+A registry is a static tree: a directory or an http(s) prefix. Mirroring for
+an air gap is `consolier plugin mirror <dir>` plus pointing
 `$CONSOLIER_PLUGIN_REPOSITORY` at the copy.
 
 ```text
@@ -114,5 +114,6 @@ plugins/echo/0.1.0/x86_64-linux/consolier-plugin-echo.minisig
 
 Verification on install: sha256 always; a minisign signature
 (`<artifact>.minisig`) against a key given via `--pubkey` /
-`$CONSOLIER_PLUGIN_PUBKEY`. `--allow-unsigned` skips only the signature —
-the DuckDB model. Sign artifacts in CI with the standard `minisign` tool.
+`$CONSOLIER_PLUGIN_PUBKEY`. `--allow-unsigned` skips only the signature
+check (the DuckDB model). Sign artifacts in CI with the standard `minisign`
+tool.
