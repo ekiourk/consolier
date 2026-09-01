@@ -148,3 +148,16 @@ fn check_choice(spec: &Param, value: &str) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Resolve `${env:}` / `${file:}` / `${cmd:}` refs in connections and profile.
+/// Returns the resolved secret values for redaction.
+pub fn resolve_deck_secrets(
+    deck: &mut Deck,
+    profile: &mut serde_json::Value,
+) -> anyhow::Result<Vec<String>> {
+    let mut secrets = consolier_core::resolve_refs(profile).map_err(|e| anyhow::anyhow!(e))?;
+    let mut conns = serde_json::to_value(&deck.meta.connections)?;
+    secrets.extend(consolier_core::resolve_refs(&mut conns).map_err(|e| anyhow::anyhow!(e))?);
+    deck.meta.connections = serde_json::from_value(conns)?;
+    Ok(secrets)
+}

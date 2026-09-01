@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use consolier_core::{Registry, Report, RunEvent, RunOptions};
+use consolier_core::{Redactor, Registry, Report, RunEvent, RunOptions};
 use consolier_spec::{Deck, Procedure, Refresh, View};
 use indexmap::IndexMap;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -41,6 +41,7 @@ pub struct App {
     pub deck: Arc<Deck>,
     pub profile: Arc<Value>,
     pub registry: Registry,
+    pub redact: Redactor,
     pub screens: Vec<Screen>,
     pub confirm: Option<Confirm>,
     pub events_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
@@ -109,6 +110,7 @@ impl App {
         let deck = self.deck.clone();
         let profile = self.profile.clone();
         let registry = self.registry.clone();
+        let redact = self.redact.clone();
         let app_tx = self.events_tx.clone();
         tokio::spawn(async move {
             let report = consolier_core::run_procedure(
@@ -120,6 +122,7 @@ impl App {
                     params,
                     events: Some(run_tx),
                     cancel,
+                    redact,
                 },
             )
             .await;
@@ -132,9 +135,11 @@ impl App {
         let deck = self.deck.clone();
         let profile = self.profile.clone();
         let registry = self.registry.clone();
+        let redact = self.redact.clone();
         let tx = self.events_tx.clone();
         tokio::spawn(async move {
-            let data = consolier_core::snapshot_view(&registry, &deck, &view, &profile).await;
+            let data =
+                consolier_core::snapshot_view(&registry, &deck, &view, &profile, &redact).await;
             let _ = tx.send(AppEvent::Snapshot {
                 view: view.name.clone(),
                 data,
@@ -262,12 +267,18 @@ pub enum Nav {
     Refresh,
 }
 
-pub async fn run_tui(deck: Deck, profile: Value, registry: Registry) -> anyhow::Result<()> {
+pub async fn run_tui(
+    deck: Deck,
+    profile: Value,
+    registry: Registry,
+    redact: Redactor,
+) -> anyhow::Result<()> {
     let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
     let mut app = App {
         deck: Arc::new(deck),
         profile: Arc::new(profile),
         registry,
+        redact,
         screens: Vec::new(),
         confirm: None,
         events_tx,

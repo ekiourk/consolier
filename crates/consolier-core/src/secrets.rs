@@ -1,0 +1,145 @@
+//! `${env:VAR}` / `${file:/path}` / `${cmd:command}` references in connection
+//! and profile strings. Resolved once at deck load; every resolved value is
+//! redacted from output, results, and reports.
+
+use serde_json::Value;
+
+/// Resolve every ref in-place; returns the resolved values (for redaction).
+pub fn resolve_refs(value: &mut Value) -> Result<Vec<String>, String> {
+    let re = regex_lite::Regex::new(r"\$\{(env|file|cmd):([^}]*)\}").expect("static regex");
+    let mut secrets = Vec::new();
+    walk(value, &re, &mut secrets)?;
+    Ok(secrets)
+}
+
+fn walk(
+    value: &mut Value,
+    re: &regex_lite::Regex,
+    secrets: &mut Vec<String>,
+) -> Result<(), String> {
+    match value {
+        Value::String(s) => {
+            if !s.contains("${") {
+                return Ok(());
+            }
+            let mut out = String::new();
+            let mut last = 0;
+            for cap in re.captures_iter(&s.clone()) {
+                let whole = cap.get(0).expect("match");
+                let kind = &cap[1];
+                let arg = cap[2].trim();
+                let resolved = resolve_one(kind, arg)?;
+                out.push_str(&s[last..whole.start()]);
+                out.push_str(&resolved);
+                secrets.push(resolved);
+                last = whole.end();
+            }
+            out.push_str(&s[last..]);
+            *s = out;
+            Ok(())
+        }
+        Value::Array(items) => items.iter_mut().try_for_each(|i| walk(i, re, secrets)),
+        Value::Object(map) => map.values_mut().try_for_each(|v| walk(v, re, secrets)),
+        _ => Ok(()),
+    }
+}
+
+fn resolve_one(kind: &str, arg: &str) -> Result<String, String> {
+    match kind {
+        "env" => std::env::var(arg).map_err(|_| format!("${{env:{arg}}}: variable not set")),
+        "file" => std::fs::read_to_string(arg)
+            .map(|s| s.trim_end().to_string())
+            .map_err(|e| format!("${{file:{arg}}}: {e}")),
+        "cmd" => {
+            let out = std::process::Command::new("sh")
+                .args(["-c", arg])
+                .output()
+                .map_err(|e| format!("${{cmd:{arg}}}: {e}"))?;
+            if !out.status.success() {
+                return Err(format!(
+                    "${{cmd:{arg}}}: exited with {:?}",
+                    out.status.code()
+                ));
+            }
+            Ok(String::from_utf8_lossy(&out.stdout).trim_end().to_string())
+        }
+        _ => unreachable!("regex restricts kinds"),
+    }
+}
+
+/// Replaces every known secret with `•••` in strings, values, and lines.
+#[derive(Clone, Default)]
+pub struct Redactor(Vec<String>);
+
+impl Redactor {
+    /// Values shorter than 4 chars are skipped — redacting "1" would shred output.
+    pub fn new(secrets: impl IntoIterator<Item = String>) -> Self {
+        let mut v: Vec<String> = secrets.into_iter().filter(|s| s.len() >= 4).collect();
+        // Longest first so substrings of other secrets don't leave fragments.
+        v.sort_by_key(|s| std::cmp::Reverse(s.len()));
+        Redactor(v)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn into_inner(self) -> Vec<String> {
+        self.0
+    }
+
+    pub fn redact_str(&self, s: &str) -> String {
+        let mut out = s.to_string();
+        for secret in &self.0 {
+            if out.contains(secret.as_str()) {
+                out = out.replace(secret.as_str(), "•••");
+            }
+        }
+        out
+    }
+
+    pub fn redact_value(&self, value: &mut Value) {
+        if self.is_empty() {
+            return;
+        }
+        match value {
+            Value::String(s) => *s = self.redact_str(s),
+            Value::Array(items) => items.iter_mut().for_each(|i| self.redact_value(i)),
+            Value::Object(map) => map.values_mut().for_each(|v| self.redact_value(v)),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_file_ref_and_collects_secret() {
+        let path = std::env::temp_dir().join(format!("consolier-secret-{}", std::process::id()));
+        std::fs::write(&path, "hunter2xx\n").unwrap();
+        let url = format!("postgres://u:${{file:{}}}@h/db", path.display());
+        let mut v = serde_json::json!({"conn": {"url": url}});
+        let secrets = resolve_refs(&mut v).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(v["conn"]["url"], "postgres://u:hunter2xx@h/db");
+        assert_eq!(secrets, vec!["hunter2xx"]);
+        let red = Redactor::new(secrets);
+        assert_eq!(red.redact_str("pw is hunter2xx!"), "pw is •••!");
+    }
+
+    #[test]
+    fn missing_env_is_an_error() {
+        let mut v = serde_json::json!("${env:CONSOLIER_TEST_MISSING_VAR}");
+        assert!(resolve_refs(&mut v).is_err());
+    }
+
+    #[test]
+    fn cmd_ref_resolves() {
+        let mut v = serde_json::json!("${cmd:echo -n abc-def}");
+        let secrets = resolve_refs(&mut v).unwrap();
+        assert_eq!(v, "abc-def");
+        assert_eq!(secrets, vec!["abc-def"]);
+    }
+}

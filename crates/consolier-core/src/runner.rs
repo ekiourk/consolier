@@ -87,6 +87,8 @@ pub struct RunOptions {
     pub params: Value,
     pub events: Option<tokio::sync::mpsc::UnboundedSender<RunEvent>>,
     pub cancel: CancellationToken,
+    /// Secret values to scrub from output, results, and reports.
+    pub redact: crate::secrets::Redactor,
 }
 
 fn send(events: &Option<tokio::sync::mpsc::UnboundedSender<RunEvent>>, ev: RunEvent) {
@@ -144,9 +146,26 @@ pub async fn run_procedure(
     registry: &Registry,
     deck: &Deck,
     procedure: &Procedure,
-    opts: RunOptions,
+    mut opts: RunOptions,
 ) -> Report {
     let started = Instant::now();
+    // Secret-typed param values are redacted alongside `${...}` refs.
+    let mut redact_extra = Vec::new();
+    for p in &procedure.params {
+        if p.kind == consolier_spec::ParamType::Secret
+            && let Some(Value::String(s)) = opts.params.get(&p.name)
+        {
+            redact_extra.push(s.clone());
+        }
+    }
+    if !redact_extra.is_empty() {
+        let mut all = redact_extra;
+        opts.redact = {
+            let old = std::mem::take(&mut opts.redact);
+            all.extend(old.into_inner());
+            crate::secrets::Redactor::new(all)
+        };
+    }
     let mut ctx = json!({
         "params": opts.params,
         "steps": {},
@@ -180,7 +199,12 @@ pub async fn run_procedure(
         );
 
         let step_started = Instant::now();
-        let (mut v, message, result) = run_step(registry, deck, step, &ctx, &opts, deadline).await;
+        let (mut v, message, mut result) =
+            run_step(registry, deck, step, &ctx, &opts, deadline).await;
+        if let Some(result) = &mut result {
+            opts.redact.redact_value(result);
+        }
+        let message = message.map(|m| opts.redact.redact_str(&m));
         v = v.downgraded(step.warn_only);
 
         if let (Some(id), Some(result)) = (&step.id, &result) {
@@ -280,12 +304,14 @@ pub async fn run_procedure(
             verdict: final_verdict,
         },
     );
+    let mut params = ctx["params"].clone();
+    opts.redact.redact_value(&mut params);
     Report {
         procedure: procedure.name.clone(),
         verdict: final_verdict,
         steps,
         duration: started.elapsed(),
-        params: ctx["params"].clone(),
+        params,
     }
 }
 
@@ -342,9 +368,12 @@ async fn run_step(
         emit: opts.events.as_ref().map(|tx| {
             let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
             let events = tx.clone();
+            let redact = opts.redact.clone();
             tokio::spawn(async move {
                 while let Some(line) = line_rx.recv().await {
-                    let _ = events.send(RunEvent::Output { line });
+                    let _ = events.send(RunEvent::Output {
+                        line: redact.redact_str(&line),
+                    });
                 }
             });
             line_tx

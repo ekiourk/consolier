@@ -157,15 +157,21 @@ fn cmd_validate(deck: &Path, profile: Option<&str>) -> anyhow::Result<ExitCode> 
 fn load_checked(
     deck_dir: &Path,
     profile: Option<&str>,
-) -> anyhow::Result<(consolier_spec::Deck, serde_json::Value)> {
+) -> anyhow::Result<(
+    consolier_spec::Deck,
+    serde_json::Value,
+    consolier_core::Redactor,
+)> {
     let outcome = consolier::validate_deck(deck_dir, profile)?;
     let errors: Vec<String> = outcome.errors().map(ToString::to_string).collect();
     if !errors.is_empty() {
         anyhow::bail!("deck has errors:\n{}", errors.join("\n"));
     }
-    let profile =
-        consolier_spec::resolve_profile(&outcome.deck, profile).map_err(|e| anyhow::anyhow!(e))?;
-    Ok((outcome.deck, profile))
+    let mut deck = outcome.deck;
+    let mut profile =
+        consolier_spec::resolve_profile(&deck, profile).map_err(|e| anyhow::anyhow!(e))?;
+    let secrets = consolier::resolve_deck_secrets(&mut deck, &mut profile)?;
+    Ok((deck, profile, consolier_core::Redactor::new(secrets)))
 }
 
 async fn cmd_run(
@@ -176,7 +182,7 @@ async fn cmd_run(
     json_out: Option<PathBuf>,
     md_out: Option<PathBuf>,
 ) -> anyhow::Result<ExitCode> {
-    let (deck, profile) = load_checked(&deck_dir, profile.as_deref())?;
+    let (deck, profile, redact) = load_checked(&deck_dir, profile.as_deref())?;
     let proc = consolier::find_procedure(&deck, &procedure)
         .ok_or_else(|| anyhow::anyhow!("no procedure named {procedure:?} in this deck"))?
         .clone();
@@ -226,6 +232,7 @@ async fn cmd_run(
             params,
             events: Some(tx),
             cancel,
+            redact,
         },
     )
     .await;
@@ -251,12 +258,12 @@ async fn cmd_view(
     deck_dir: PathBuf,
     profile: Option<String>,
 ) -> anyhow::Result<ExitCode> {
-    let (deck, profile) = load_checked(&deck_dir, profile.as_deref())?;
+    let (deck, profile, redact) = load_checked(&deck_dir, profile.as_deref())?;
     let v = consolier::find_view(&deck, &view)
         .ok_or_else(|| anyhow::anyhow!("no view named {view:?} in this deck"))?
         .clone();
     let registry = consolier_connectors::builtin_registry();
-    let snapshot = consolier_core::snapshot_view(&registry, &deck, &v, &profile).await;
+    let snapshot = consolier_core::snapshot_view(&registry, &deck, &v, &profile, &redact).await;
     println!("{}", serde_json::to_string_pretty(&snapshot)?);
     Ok(ExitCode::SUCCESS)
 }
@@ -272,9 +279,9 @@ fn write_out(path: &PathBuf, text: &str) -> anyhow::Result<()> {
 }
 
 async fn cmd_tui(deck_dir: PathBuf, profile: Option<String>) -> anyhow::Result<ExitCode> {
-    let (deck, profile) = load_checked(&deck_dir, profile.as_deref())?;
+    let (deck, profile, redact) = load_checked(&deck_dir, profile.as_deref())?;
     let registry = consolier_connectors::builtin_registry();
-    consolier_tui::run_tui(deck, profile, registry).await?;
+    consolier_tui::run_tui(deck, profile, registry, redact).await?;
     Ok(ExitCode::SUCCESS)
 }
 

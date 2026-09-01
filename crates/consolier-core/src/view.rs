@@ -12,6 +12,7 @@ pub async fn snapshot_view(
     deck: &Deck,
     view: &View,
     profile: &Value,
+    redact: &crate::secrets::Redactor,
 ) -> IndexMap<String, Value> {
     let ctx = json!({
         "profile": profile,
@@ -21,7 +22,9 @@ pub async fn snapshot_view(
 
     let mut out = IndexMap::new();
     for (name, call) in &view.sources {
-        out.insert(name.clone(), run_source(registry, deck, call, &ctx).await);
+        let mut value = run_source(registry, deck, call, &ctx).await;
+        redact.redact_value(&mut value);
+        out.insert(name.clone(), value);
     }
     out
 }

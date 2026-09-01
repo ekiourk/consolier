@@ -5,9 +5,11 @@
 mod connector;
 mod report;
 mod runner;
+mod secrets;
 mod view;
 
 pub use connector::{CallCtx, Connector, ConnectorError, Registry};
 pub use report::{Report, StepReport, exit_code, to_markdown};
 pub use runner::{RunEvent, RunOptions, Verdict, run_procedure};
+pub use secrets::{Redactor, resolve_refs};
 pub use view::snapshot_view;
