@@ -344,6 +344,53 @@ fn spec_easter_egg_via_konami() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[tokio::test]
+async fn paramless_procedure_skips_the_form() {
+    use crate::app::{App, Screen};
+    let deck = deck();
+    let (events_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App {
+        deck: std::sync::Arc::new(deck),
+        profile: std::sync::Arc::new(json!({})),
+        registry: consolier_core::Registry::default(),
+        redact: consolier_core::Redactor::new(vec![]),
+        screens: Vec::new(),
+        confirm: None,
+        palette: None,
+        konami: Default::default(),
+        events_tx,
+        cancel_run: None,
+        quit: false,
+    };
+    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+
+    // No params -> straight to the run screen, no empty form in between.
+    app.open_form("journal-errors", &Default::default());
+    assert!(
+        matches!(app.screens.last(), Some(Screen::Run(_))),
+        "expected Run screen"
+    );
+
+    // Params -> the form, as before.
+    app.screens.truncate(1);
+    app.open_form("restart-unit", &Default::default());
+    assert!(
+        matches!(app.screens.last(), Some(Screen::Form(_))),
+        "expected Form screen"
+    );
+
+    // Destructive without params -> the confirm dialog, not a silent run.
+    app.screens.truncate(1);
+    app.confirm = None;
+    // restart-unit is destructive but has params; journal-errors is not
+    // destructive. Cover the destructive+paramless combination directly:
+    app.request_run("restart-unit".into(), json!({"unit": "x"}), false);
+    assert!(
+        app.confirm.is_some(),
+        "destructive must arm the confirm dialog"
+    );
+}
+
 #[test]
 fn palette_and_confirm_overlays() {
     use crate::app::{App, Confirm, Palette, Screen};

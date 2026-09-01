@@ -145,10 +145,18 @@ impl App {
     }
 
     pub fn open_form(&mut self, procedure: &str, prefill: &IndexMap<String, String>) {
-        if let Some(p) = self.find_procedure(procedure) {
-            self.screens
-                .push(Screen::Form(FormScreen::new(p.clone(), prefill)));
+        let Some(p) = self.find_procedure(procedure) else {
+            return;
+        };
+        // The form exists to collect and review params; with none to collect,
+        // run straight away (the confirm dialog still guards destructive).
+        if p.params.is_empty() {
+            let name = p.name.clone();
+            self.request_run(name, serde_json::json!({}), false);
+            return;
         }
+        self.screens
+            .push(Screen::Form(FormScreen::new(p.clone(), prefill)));
     }
 
     /// Run now, or arm the confirm modal first for destructive procedures.
