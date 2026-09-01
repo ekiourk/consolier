@@ -1,0 +1,143 @@
+use std::time::{Duration, Instant};
+
+use consolier_spec::{Deck, Procedure};
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use crate::connector::Registry;
+use crate::report::{Report, StepReport};
+use crate::runner::{RunEvent, RunOptions, Verdict, run_procedure};
+use crate::secrets::Redactor;
+
+#[derive(Debug, Clone)]
+pub enum SectionEvent {
+    ProcedureStarted { index: usize, name: String },
+    Run(RunEvent),
+    ProcedureFinished { index: usize, verdict: Verdict },
+}
+
+pub struct SectionOptions {
+    pub profile: Value,
+    /// Destructive procedures are skipped unless explicitly included.
+    pub include_destructive: bool,
+    pub events: Option<tokio::sync::mpsc::UnboundedSender<SectionEvent>>,
+    pub cancel: CancellationToken,
+    pub redact: Redactor,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SectionReport {
+    pub section: String,
+    pub verdict: Verdict,
+    pub reports: Vec<Report>,
+    #[serde(serialize_with = "crate::report::ser_duration")]
+    pub duration: Duration,
+}
+
+/// Default-only params; a required param without a default makes the run SKIP.
+fn params_from_defaults(procedure: &Procedure) -> Result<Value, String> {
+    let mut out = serde_json::Map::new();
+    for p in &procedure.params {
+        match &p.default {
+            Some(d) => {
+                out.insert(p.name.clone(), d.clone());
+            }
+            None if p.required => {
+                return Err(format!("required param {:?} has no default", p.name));
+            }
+            None => {
+                out.insert(p.name.clone(), Value::Null);
+            }
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+fn skipped_report(procedure: &Procedure, why: String) -> Report {
+    Report {
+        procedure: procedure.name.clone(),
+        verdict: Verdict::Skip,
+        steps: vec![StepReport::skipped(0, None, &why)],
+        duration: Duration::ZERO,
+        params: Value::Object(Default::default()),
+    }
+}
+
+/// Run every procedure of a section sequentially; never aborts on failure.
+pub async fn run_section(
+    registry: &Registry,
+    deck: &Deck,
+    section: &str,
+    opts: SectionOptions,
+) -> SectionReport {
+    let started = Instant::now();
+    let procedures: Vec<Procedure> = deck
+        .sections
+        .iter()
+        .filter(|ls| ls.section.section == section)
+        .flat_map(|ls| ls.section.procedures.clone())
+        .collect();
+
+    let send = |ev: SectionEvent| {
+        if let Some(tx) = &opts.events {
+            let _ = tx.send(ev);
+        }
+    };
+
+    let mut reports = Vec::with_capacity(procedures.len());
+    let mut verdict = Verdict::Skip;
+    for (index, procedure) in procedures.iter().enumerate() {
+        send(SectionEvent::ProcedureStarted {
+            index,
+            name: procedure.name.clone(),
+        });
+        let report = if opts.cancel.is_cancelled() {
+            skipped_report(procedure, "run cancelled".into())
+        } else if procedure.destructive && !opts.include_destructive {
+            skipped_report(procedure, "destructive; run it explicitly".into())
+        } else {
+            match params_from_defaults(procedure) {
+                Err(why) => skipped_report(procedure, why),
+                Ok(params) => {
+                    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                    let forward = opts.events.clone();
+                    let pump = tokio::spawn(async move {
+                        while let Some(ev) = rx.recv().await {
+                            if let Some(tx) = &forward {
+                                let _ = tx.send(SectionEvent::Run(ev));
+                            }
+                        }
+                    });
+                    let report = run_procedure(
+                        registry,
+                        deck,
+                        procedure,
+                        RunOptions {
+                            profile: opts.profile.clone(),
+                            params,
+                            events: Some(tx),
+                            cancel: opts.cancel.clone(),
+                            redact: opts.redact.clone(),
+                        },
+                    )
+                    .await;
+                    let _ = pump.await;
+                    report
+                }
+            }
+        };
+        verdict = verdict.combine(report.verdict);
+        send(SectionEvent::ProcedureFinished {
+            index,
+            verdict: report.verdict,
+        });
+        reports.push(report);
+    }
+
+    SectionReport {
+        section: section.to_string(),
+        verdict,
+        reports,
+        duration: started.elapsed(),
+    }
+}

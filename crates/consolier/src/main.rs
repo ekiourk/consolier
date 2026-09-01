@@ -31,10 +31,16 @@ enum Cmd {
         #[arg(long)]
         profile: Option<String>,
     },
-    /// Run one procedure headless, streaming its output.
+    /// Run one procedure — or a whole section — headless, streaming output.
     Run {
-        /// Procedure name (deck-global).
-        procedure: String,
+        /// Procedure name (deck-global). Omit when using --section.
+        procedure: Option<String>,
+        /// Run every procedure of this section (destructive ones are skipped
+        /// unless --include-destructive).
+        #[arg(long, conflicts_with = "procedure")]
+        section: Option<String>,
+        #[arg(long)]
+        include_destructive: bool,
         #[arg(long, default_value = ".")]
         deck: PathBuf,
         #[arg(long)]
@@ -48,6 +54,9 @@ enum Cmd {
         /// Write a Markdown report here ("-" for stdout).
         #[arg(long)]
         md: Option<PathBuf>,
+        /// Write a JUnit XML report here ("-" for stdout).
+        #[arg(long)]
+        junit: Option<PathBuf>,
     },
     /// Fetch a view's sources once and print them as JSON.
     View {
@@ -101,12 +110,29 @@ fn run() -> anyhow::Result<ExitCode> {
         }
         Cmd::Run {
             procedure,
+            section,
+            include_destructive,
             deck,
             profile,
             params,
             json,
             md,
-        } => tokio_main(cmd_run(procedure, deck, profile, params, json, md)),
+            junit,
+        } => match (procedure, section) {
+            (Some(procedure), None) => {
+                tokio_main(cmd_run(procedure, deck, profile, params, json, md, junit))
+            }
+            (None, Some(section)) => tokio_main(cmd_run_section(
+                section,
+                include_destructive,
+                deck,
+                profile,
+                json,
+                md,
+                junit,
+            )),
+            _ => anyhow::bail!("pass a procedure name or --section"),
+        },
         Cmd::View {
             view,
             deck,
@@ -181,6 +207,7 @@ async fn cmd_run(
     params: Vec<(String, String)>,
     json_out: Option<PathBuf>,
     md_out: Option<PathBuf>,
+    junit_out: Option<PathBuf>,
 ) -> anyhow::Result<ExitCode> {
     let (deck, profile, redact) = load_checked(&deck_dir, profile.as_deref())?;
     let proc = consolier::find_procedure(&deck, &procedure)
@@ -249,6 +276,91 @@ async fn cmd_run(
     }
     if let Some(path) = md_out {
         write_out(&path, &to_markdown(&report))?;
+    }
+    if let Some(path) = junit_out {
+        let wrapper = consolier_core::SectionReport {
+            section: report.procedure.clone(),
+            verdict: report.verdict,
+            reports: vec![report.clone()],
+            duration: report.duration,
+        };
+        write_out(&path, &consolier_core::to_junit(&wrapper))?;
+    }
+    if let Ok(path) = consolier_core::save_history(&report) {
+        eprintln!("history: {}", path.display());
+    }
+    Ok(ExitCode::from(exit_code(report.verdict)))
+}
+
+async fn cmd_run_section(
+    section: String,
+    include_destructive: bool,
+    deck_dir: PathBuf,
+    profile: Option<String>,
+    json_out: Option<PathBuf>,
+    md_out: Option<PathBuf>,
+    junit_out: Option<PathBuf>,
+) -> anyhow::Result<ExitCode> {
+    let (deck, profile, redact) = load_checked(&deck_dir, profile.as_deref())?;
+    if !deck.sections.iter().any(|ls| ls.section.section == section) {
+        let known: Vec<&String> = deck.sections.iter().map(|ls| &ls.section.section).collect();
+        anyhow::bail!("no section named {section:?} (sections: {known:?})");
+    }
+    let registry = consolier_connectors::builtin_registry();
+    let cancel = CancellationToken::new();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let printer = tokio::spawn(async move {
+        use consolier_core::SectionEvent;
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                SectionEvent::ProcedureStarted { index, name } => {
+                    eprintln!("━━ [{}] {name}", index + 1);
+                }
+                SectionEvent::Run(RunEvent::Output { line }) => println!("{line}"),
+                SectionEvent::Run(_) => {}
+                SectionEvent::ProcedureFinished { verdict, .. } => eprintln!("   {verdict}"),
+            }
+        }
+    });
+
+    let ctrlc_cancel = cancel.clone();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            ctrlc_cancel.cancel();
+        }
+    });
+
+    let report = consolier_core::run_section(
+        &registry,
+        &deck,
+        &section,
+        consolier_core::SectionOptions {
+            profile,
+            include_destructive,
+            events: Some(tx),
+            cancel,
+            redact,
+        },
+    )
+    .await;
+    let _ = printer.await;
+
+    eprintln!(
+        "section {}: {} ({} procedure(s), {:.2}s)",
+        report.section,
+        report.verdict,
+        report.reports.len(),
+        report.duration.as_secs_f64()
+    );
+    if let Some(path) = json_out {
+        write_out(&path, &(serde_json::to_string_pretty(&report)? + "\n"))?;
+    }
+    if let Some(path) = md_out {
+        write_out(&path, &consolier_core::section_to_markdown(&report))?;
+    }
+    if let Some(path) = junit_out {
+        write_out(&path, &consolier_core::to_junit(&report))?;
     }
     Ok(ExitCode::from(exit_code(report.verdict)))
 }

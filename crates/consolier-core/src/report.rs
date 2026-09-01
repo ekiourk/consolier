@@ -38,7 +38,7 @@ pub struct Report {
     pub params: Value,
 }
 
-fn ser_duration<S: serde::Serializer>(d: &Duration, s: S) -> Result<S::Ok, S::Error> {
+pub(crate) fn ser_duration<S: serde::Serializer>(d: &Duration, s: S) -> Result<S::Ok, S::Error> {
     s.serialize_f64(d.as_secs_f64())
 }
 
@@ -94,4 +94,125 @@ pub fn to_markdown(report: &Report) -> String {
         );
     }
     out
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// JUnit XML: one testsuite, one testcase per procedure. CI-friendly.
+pub fn to_junit(section: &crate::section::SectionReport) -> String {
+    use crate::runner::Verdict;
+    use std::fmt::Write;
+    let failures = section
+        .reports
+        .iter()
+        .filter(|r| matches!(r.verdict, Verdict::Fail | Verdict::Error))
+        .count();
+    let skipped = section
+        .reports
+        .iter()
+        .filter(|r| r.verdict == Verdict::Skip)
+        .count();
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    let _ = writeln!(
+        out,
+        "<testsuite name=\"{}\" tests=\"{}\" failures=\"{}\" skipped=\"{}\" time=\"{:.3}\">",
+        xml_escape(&section.section),
+        section.reports.len(),
+        failures,
+        skipped,
+        section.duration.as_secs_f64(),
+    );
+    for r in &section.reports {
+        let _ = write!(
+            out,
+            "  <testcase name=\"{}\" classname=\"{}\" time=\"{:.3}\"",
+            xml_escape(&r.procedure),
+            xml_escape(&section.section),
+            r.duration.as_secs_f64(),
+        );
+        let detail = r
+            .steps
+            .iter()
+            .filter_map(|s| s.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ");
+        match r.verdict {
+            Verdict::Fail | Verdict::Error => {
+                let _ = writeln!(out, ">");
+                let _ = writeln!(
+                    out,
+                    "    <failure message=\"{}\">{}</failure>",
+                    xml_escape(&detail),
+                    xml_escape(&r.verdict.to_string()),
+                );
+                let _ = writeln!(out, "  </testcase>");
+            }
+            Verdict::Skip => {
+                let _ = writeln!(out, ">");
+                let _ = writeln!(out, "    <skipped message=\"{}\"/>", xml_escape(&detail));
+                let _ = writeln!(out, "  </testcase>");
+            }
+            _ => {
+                let _ = writeln!(out, "/>");
+            }
+        }
+    }
+    out.push_str("</testsuite>\n");
+    out
+}
+
+/// Markdown for a whole section run.
+pub fn section_to_markdown(section: &crate::section::SectionReport) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    let _ = writeln!(out, "# section {} — {}\n", section.section, section.verdict);
+    let _ = writeln!(out, "| procedure | verdict | duration | notes |");
+    let _ = writeln!(out, "|-----------|---------|----------|-------|");
+    for r in &section.reports {
+        let notes = r
+            .steps
+            .iter()
+            .filter_map(|s| s.message.clone())
+            .collect::<Vec<_>>()
+            .join("; ");
+        let _ = writeln!(
+            out,
+            "| {} | {} | {:.2}s | {} |",
+            r.procedure,
+            r.verdict,
+            r.duration.as_secs_f64(),
+            notes.replace('|', "\\|"),
+        );
+    }
+    for r in &section.reports {
+        let _ = writeln!(out, "\n---\n\n{}", to_markdown(r));
+    }
+    out
+}
+
+/// Append a run to `$XDG_STATE_HOME/consolier/runs/` (or `~/.local/state/...`).
+pub fn save_history(report: &Report) -> std::io::Result<std::path::PathBuf> {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state"))
+        })
+        .ok_or_else(|| std::io::Error::other("no HOME"))?;
+    let dir = base.join("consolier/runs");
+    std::fs::create_dir_all(&dir)?;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = dir.join(format!("{ts}-{}.json", report.procedure));
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(report)?.to_string() + "\n",
+    )?;
+    Ok(path)
 }

@@ -6,10 +6,14 @@ mod connector;
 mod report;
 mod runner;
 mod secrets;
+mod section;
 mod view;
 
 pub use connector::{CallCtx, Connector, ConnectorError, Registry};
-pub use report::{Report, StepReport, exit_code, to_markdown};
+pub use report::{
+    Report, StepReport, exit_code, save_history, section_to_markdown, to_junit, to_markdown,
+};
 pub use runner::{RunEvent, RunOptions, Verdict, run_procedure};
 pub use secrets::{Redactor, resolve_refs};
+pub use section::{SectionEvent, SectionOptions, SectionReport, run_section};
 pub use view::snapshot_view;
