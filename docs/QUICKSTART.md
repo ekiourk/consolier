@@ -5,7 +5,7 @@
 From a release (Linux x86_64, macOS arm64):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/ekiourk/consolier/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ekiourk/consolier/master/scripts/install.sh | sh
 ```
 
 Or from source: `cargo install --path crates/consolier` (Rust ≥ 1.85).
