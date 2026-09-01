@@ -171,7 +171,7 @@ impl HomeScreen {
         super::hint_bar(
             frame,
             bar,
-            " ↑↓/jk move   enter open   a run-all section   / palette   q quit",
+            " ↑↓/jk move   enter open   a run-all section   / palette   F12 logs   q quit",
         );
     }
 }

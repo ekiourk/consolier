@@ -3,6 +3,7 @@
 //! the TUI and the headless CLI drive the same API.
 
 mod connector;
+pub mod obs;
 mod report;
 mod runner;
 mod secrets;

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use consolier_core::obs::LogBuffer;
 use consolier_core::{
     Redactor, Registry, Report, RunEvent, RunOptions, SectionEvent, SectionOptions, SectionReport,
 };
@@ -120,6 +121,9 @@ pub struct App {
     pub confirm: Option<Confirm>,
     pub palette: Option<Palette>,
     pub konami: KonamiDetector,
+    pub logs: Arc<LogBuffer>,
+    pub logs_open: bool,
+    pub logs_scroll: Option<usize>,
     pub events_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
     pub cancel_run: Option<CancellationToken>,
     pub quit: bool,
@@ -356,6 +360,29 @@ impl App {
         if key.kind != KeyEventKind::Press {
             return;
         }
+        // F12 toggles the log drawer from anywhere; while open it owns
+        // scrolling keys so the screen underneath stays put.
+        if key.code == KeyCode::F(12) {
+            self.logs_open = !self.logs_open;
+            self.logs_scroll = None;
+            return;
+        }
+        if self.logs_open {
+            match key.code {
+                KeyCode::Esc => self.logs_open = false,
+                KeyCode::Up | KeyCode::Char('k') => {
+                    let cur = self.logs_scroll.unwrap_or(self.logs.len());
+                    self.logs_scroll = Some(cur.saturating_sub(1));
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    let next = self.logs_scroll.unwrap_or(self.logs.len()) + 1;
+                    self.logs_scroll = (next < self.logs.len()).then_some(next);
+                }
+                KeyCode::End | KeyCode::Char('G') => self.logs_scroll = None,
+                _ => {}
+            }
+            return;
+        }
         // The easter egg watches every key, everywhere, without consuming any.
         if self.konami.feed(key.code) && !matches!(self.screens.last(), Some(Screen::Spec(_))) {
             self.screens.push(Screen::Spec(SpecScreen::new(&self.deck)));
@@ -516,6 +543,7 @@ pub async fn run_tui(
     profile: Value,
     registry: Registry,
     redact: Redactor,
+    logs: Arc<LogBuffer>,
 ) -> anyhow::Result<()> {
     let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
     if let Some(theme) = &deck.meta.theme {
@@ -530,6 +558,9 @@ pub async fn run_tui(
         confirm: None,
         palette: None,
         konami: KonamiDetector::default(),
+        logs,
+        logs_open: false,
+        logs_scroll: None,
         events_tx,
         cancel_run: None,
         quit: false,

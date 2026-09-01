@@ -49,6 +49,8 @@ tonic-health = "0.13"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "time", "sync", "io-util", "net", "signal"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tokio-util = "0.7"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "registry"] }
 x509-parser = "0.16"
 consolier-core = { path = "crates/consolier-core" }
 consolier-connectors = { path = "crates/consolier-connectors" }

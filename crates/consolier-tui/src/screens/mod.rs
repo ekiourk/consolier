@@ -31,6 +31,63 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     if app.palette.is_some() {
         render_palette(app, frame);
     }
+    if app.logs_open {
+        render_log_drawer(app, frame);
+    }
+}
+
+/// The Quake-style console: the newest logs, over whatever screen is active.
+fn render_log_drawer(app: &mut App, frame: &mut Frame) {
+    use ratatui::text::{Line, Span};
+    let area = frame.area();
+    let height = (area.height * 2 / 5).clamp(6, area.height);
+    let drawer = Rect::new(
+        area.x,
+        area.bottom().saturating_sub(height),
+        area.width,
+        height,
+    );
+    frame.render_widget(Clear, drawer);
+
+    let lines = app.logs.snapshot();
+    let visible = drawer.height.saturating_sub(2) as usize;
+    let (start, end) = crate::screens::run::scroll_window(app.logs_scroll, lines.len(), visible);
+    if let Some(s) = app.logs_scroll.as_mut() {
+        *s = end;
+    }
+    let body: Vec<Line> = lines[start..end]
+        .iter()
+        .map(|l| {
+            let level_style = match l.level {
+                tracing::Level::ERROR => theme::token_style("fail"),
+                tracing::Level::WARN => theme::token_style("warn"),
+                tracing::Level::INFO => theme::token_style("ok"),
+                _ => theme::token_style("muted"),
+            };
+            Line::from(vec![
+                Span::styled(format!("{} ", l.clock()), theme::token_style("muted")),
+                Span::styled(format!("{:5} ", l.level), level_style),
+                Span::styled(format!("{:8} ", l.target), theme::token_style("accent")),
+                Span::raw(l.message.clone()),
+            ])
+        })
+        .collect();
+    let scrolled = if app.logs_scroll.is_some() {
+        " (scrolled)"
+    } else {
+        ""
+    };
+    frame.render_widget(
+        Paragraph::new(body).block(
+            Block::bordered()
+                .border_style(Style::default().fg(theme::accent()))
+                .title(format!(
+                    " logs ({}){scrolled} — jk scroll, G follow, F12/esc close ",
+                    lines.len()
+                )),
+        ),
+        drawer,
+    );
 }
 
 fn render_palette(app: &App, frame: &mut Frame) {

@@ -25,4 +25,4 @@ expression: "render(80, 24, |f| super::render(&mut app, f))"
 │                                  ││                                          │
 │                                  ││                                          │
 └──────────────────────────────────┘└──────────────────────────────────────────┘
- ↑↓/jk move   enter open   a run-all section   / palette   q quit
+ ↑↓/jk move   enter open   a run-all section   / palette   F12 logs   q quit

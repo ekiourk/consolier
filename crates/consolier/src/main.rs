@@ -178,8 +178,14 @@ fn main() -> ExitCode {
 fn run() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
     let Some(cmd) = cli.cmd else {
-        return tokio_main(cmd_tui(cli.deck, cli.profile));
+        // TUI: logs go to the in-app drawer (F12) and the log file — never
+        // to the terminal, which the TUI owns.
+        let buffer = std::sync::Arc::new(consolier_core::obs::LogBuffer::default());
+        init_logging(Some(buffer.clone()), false);
+        return tokio_main(cmd_tui(cli.deck, cli.profile, buffer));
     };
+    // Headless: stderr like any CLI, plus the log file.
+    init_logging(None, true);
     match cmd {
         Cmd::Validate { deck, profile } => cmd_validate(&deck, profile.as_deref()),
         Cmd::Schema { out } => {
@@ -666,11 +672,46 @@ fn write_out(path: &PathBuf, text: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn cmd_tui(deck_dir: PathBuf, profile: Option<String>) -> anyhow::Result<ExitCode> {
+async fn cmd_tui(
+    deck_dir: PathBuf,
+    profile: Option<String>,
+    logs: std::sync::Arc<consolier_core::obs::LogBuffer>,
+) -> anyhow::Result<ExitCode> {
     let (deck, profile, redact) = load_checked(&deck_dir, profile.as_deref())?;
     let registry = full_registry();
-    consolier_tui::run_tui(deck, profile, registry, redact).await?;
+    consolier_tui::run_tui(deck, profile, registry, redact, logs).await?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// `$CONSOLIER_LOG` filters (default `info`); the file sink is best-effort.
+fn init_logging(ring: Option<std::sync::Arc<consolier_core::obs::LogBuffer>>, stderr: bool) {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    let filter = tracing_subscriber::EnvFilter::try_from_env("CONSOLIER_LOG")
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let file = consolier_core::obs::log_file_path().and_then(|path| {
+        std::fs::create_dir_all(path.parent()?).ok()?;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+    });
+    let registry = tracing_subscriber::registry()
+        .with(filter)
+        .with(ring.map(consolier_core::obs::RingLayer))
+        .with(file.map(|f| {
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(std::sync::Mutex::new(f))
+        }))
+        .with(stderr.then(|| {
+            tracing_subscriber::fmt::layer()
+                .without_time()
+                .with_target(false)
+                .with_writer(std::io::stderr)
+        }));
+    let _ = registry.try_init();
 }
 
 fn cmd_doctor(deck_dir: &Path) -> anyhow::Result<ExitCode> {
@@ -706,6 +747,13 @@ fn cmd_doctor(deck_dir: &Path) -> anyhow::Result<ExitCode> {
         _ => println!("kubeconfig: none found (kubernetes connector will fail)"),
     }
 
+    match consolier_core::obs::log_file_path() {
+        Some(path) => println!(
+            "log file: {} (filter with $CONSOLIER_LOG; F12 in the TUI)",
+            path.display()
+        ),
+        None => println!("log file: none (no HOME)"),
+    }
     let term = std::env::var("TERM").unwrap_or_default();
     let colorterm = std::env::var("COLORTERM").unwrap_or_default();
     println!("terminal: TERM={term} COLORTERM={colorterm}");

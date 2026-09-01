@@ -149,6 +149,7 @@ pub async fn run_procedure(
     mut opts: RunOptions,
 ) -> Report {
     let started = Instant::now();
+    tracing::info!(target: "run", procedure = %procedure.name, "started");
     // Secret-typed param values are redacted alongside `${...}` refs.
     let mut redact_extra = Vec::new();
     for p in &procedure.params {
@@ -283,6 +284,10 @@ pub async fn run_procedure(
             duration: step_started.elapsed(),
             result: result.unwrap_or(Value::Null),
         });
+        if v.is_bad() || v == Verdict::Warn {
+            let m = message.as_deref().unwrap_or("");
+            tracing::warn!(target: "run", procedure = %procedure.name, step = index + 1, verdict = %v, "{m}");
+        }
         send(
             &opts.events,
             RunEvent::StepFinished {
@@ -298,6 +303,8 @@ pub async fn run_procedure(
     }
 
     let final_verdict = verdict.downgraded(procedure.warn_only);
+    tracing::info!(target: "run", procedure = %procedure.name, verdict = %final_verdict,
+        secs = started.elapsed().as_secs_f64(), "finished");
     send(
         &opts.events,
         RunEvent::Finished {

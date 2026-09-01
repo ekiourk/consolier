@@ -57,11 +57,13 @@ impl PluginHandle {
         let stderr = child.stderr.take().expect("piped");
 
         // Plugin logs go to our stderr, prefixed.
+        // Plugin stderr becomes log events — NEVER raw writes: the TUI may
+        // own the terminal.
         let log_name = name.to_string();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                eprintln!("[plugin {log_name}] {line}");
+                tracing::info!(target: "plugin", plugin = %log_name, "{line}");
             }
         });
 
@@ -115,6 +117,7 @@ impl PluginHandle {
             }
         });
 
+        tracing::info!(target: "plugin", plugin = %name, "spawned");
         let mut handle = PluginHandle {
             name: name.to_string(),
             manifest: Manifest {

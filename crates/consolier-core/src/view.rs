@@ -24,6 +24,11 @@ pub async fn snapshot_view(
     for (name, call) in &view.sources {
         let mut value = run_source(registry, deck, call, &ctx).await;
         redact.redact_value(&mut value);
+        if let Some(err) = value.get("error").and_then(Value::as_str)
+            && value.get("success") == Some(&Value::Bool(false))
+        {
+            tracing::warn!(target: "view", view = %view.name, source = %name, "{err}");
+        }
         out.insert(name.clone(), value);
     }
     out
@@ -96,11 +101,13 @@ pub async fn fetch_choices(
     });
     let value = run_source(registry, deck, call, &ctx).await;
     if value.get("success").and_then(Value::as_bool) == Some(false) {
-        return Err(value
+        let err = value
             .get("error")
             .and_then(Value::as_str)
             .unwrap_or("choices call failed")
-            .to_string());
+            .to_string();
+        tracing::warn!(target: "choices", "{err}");
+        return Err(err);
     }
     let items: Vec<Value> = match &value {
         Value::Array(items) => items.clone(),

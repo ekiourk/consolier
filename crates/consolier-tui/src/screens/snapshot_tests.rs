@@ -350,6 +350,9 @@ fn spec_easter_egg_via_konami() {
         confirm: None,
         palette: None,
         konami: Default::default(),
+        logs: Default::default(),
+        logs_open: false,
+        logs_scroll: None,
         events_tx,
         cancel_run: None,
         quit: false,
@@ -441,6 +444,9 @@ async fn paramless_procedure_skips_the_form() {
         confirm: None,
         palette: None,
         konami: Default::default(),
+        logs: Default::default(),
+        logs_open: false,
+        logs_scroll: None,
         events_tx,
         cancel_run: None,
         quit: false,
@@ -475,6 +481,60 @@ async fn paramless_procedure_skips_the_form() {
 }
 
 #[test]
+fn log_drawer_overlay() {
+    use crate::app::{App, Screen};
+    use consolier_core::obs::{LogBuffer, LogLine};
+    let deck = deck();
+    let (events_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let logs = std::sync::Arc::new(LogBuffer::default());
+    for (level, target, message) in [
+        (
+            tracing::Level::INFO,
+            "run",
+            "started procedure=restart-unit",
+        ),
+        (
+            tracing::Level::WARN,
+            "view",
+            "exec \"systemctl\" exited with 1",
+        ),
+        (
+            tracing::Level::ERROR,
+            "plugin",
+            "handshake with echo: closed stdout",
+        ),
+    ] {
+        logs.push(LogLine {
+            epoch_secs: 45_296, // 12:34:56 UTC — deterministic
+            level,
+            target: target.into(),
+            message: message.into(),
+        });
+    }
+    let mut app = App {
+        deck: std::sync::Arc::new(deck),
+        profile: std::sync::Arc::new(json!({})),
+        registry: consolier_core::Registry::default(),
+        redact: consolier_core::Redactor::new(vec![]),
+        screens: Vec::new(),
+        confirm: None,
+        palette: None,
+        konami: Default::default(),
+        logs,
+        logs_open: true,
+        logs_scroll: None,
+        events_tx,
+        cancel_run: None,
+        quit: false,
+    };
+    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+    insta::assert_snapshot!(
+        "log_drawer_80x24",
+        render(80, 24, |f| super::render(&mut app, f))
+    );
+}
+
+#[test]
 fn palette_and_confirm_overlays() {
     use crate::app::{App, Confirm, Palette, Screen};
     let deck = deck();
@@ -488,6 +548,9 @@ fn palette_and_confirm_overlays() {
         confirm: None,
         palette: None,
         konami: Default::default(),
+        logs: Default::default(),
+        logs_open: false,
+        logs_scroll: None,
         events_tx,
         cancel_run: None,
         quit: false,
