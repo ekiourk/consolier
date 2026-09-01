@@ -31,6 +31,8 @@ jobs:
           cp target/${{ matrix.target }}/release/consolier ${{ matrix.artifact }}
           tar czf ${{ matrix.artifact }}.tar.gz ${{ matrix.artifact }}
           shasum -a 256 ${{ matrix.artifact }}.tar.gz > ${{ matrix.artifact }}.tar.gz.sha256
+      - if: runner.os == 'Linux'
+        run: target/${{ matrix.target }}/release/consolier man-page > consolier.1
       - name: sign (minisign)
         if: env.MINISIGN_SECRET_KEY != ''
         env:
@@ -51,6 +53,7 @@ jobs:
             ${{ matrix.artifact }}.tar.gz
             ${{ matrix.artifact }}.tar.gz.sha256
             ${{ matrix.artifact }}.tar.gz.minisig
+            consolier.1
           if-no-files-found: warn
 
   publish:
@@ -66,4 +69,5 @@ jobs:
             consolier-*.tar.gz
             consolier-*.sha256
             consolier-*.minisig
+            consolier.1
           generate_release_notes: true

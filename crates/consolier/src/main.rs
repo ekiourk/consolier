@@ -83,6 +83,9 @@ enum Cmd {
     /// Deck scaffolding.
     #[command(subcommand)]
     Deck(DeckCmd),
+    /// Print the man page (roff) to stdout. Used by the release pipeline.
+    #[command(hide = true)]
+    ManPage,
 }
 
 #[derive(Subcommand)]
@@ -227,6 +230,11 @@ fn run() -> anyhow::Result<ExitCode> {
         Cmd::Doctor { deck } => cmd_doctor(&deck),
         Cmd::Plugin(cmd) => tokio_main(cmd_plugin(cmd)),
         Cmd::Deck(DeckCmd::New { name, template }) => cmd_deck_new(&name, &template),
+        Cmd::ManPage => {
+            use clap::CommandFactory;
+            clap_mangen::Man::new(Cli::command()).render(&mut std::io::stdout())?;
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 

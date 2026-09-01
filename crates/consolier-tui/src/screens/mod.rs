@@ -1,4 +1,5 @@
 pub mod form;
+pub mod help;
 pub mod home;
 pub mod run;
 pub mod section_run;
@@ -23,6 +24,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         Some(Screen::Run(s)) => s.render(frame),
         Some(Screen::SectionRun(s)) => s.render(frame),
         Some(Screen::Spec(s)) => s.render(frame),
+        Some(Screen::Help(s)) => s.render(frame),
         None => {}
     }
     if let Some(confirm) = &app.confirm {

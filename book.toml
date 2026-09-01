@@ -1,0 +1,7 @@
+[book]
+title = "consolier"
+description = "A declarative operations console for the terminal"
+src = "docs"
+
+[build]
+build-dir = "target/book"

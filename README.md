@@ -15,7 +15,9 @@ consolier --deck mydeck        # the TUI
 consolier run --section Welcome --deck mydeck --junit report.xml   # headless
 ```
 
-Start at [docs/QUICKSTART.md](docs/QUICKSTART.md); the whole spec is
-[docs/SPEC.md](docs/SPEC.md); plugins are [docs/PLUGINS.md](docs/PLUGINS.md).
+Documentation lives in [`docs/`](docs/) as plain Markdown, written once and
+rendered three ways: as a web book (`mdbook build`), inside the app (press
+`F1`), and as the generated man page. Start with
+[Quickstart](docs/QUICKSTART.md) and [Philosophy](docs/PHILOSOPHY.md).
 The shipped [`decks/linux-host`](decks/linux-host) deck operates a plain Linux
 machine and doubles as the spec's conformance suite.

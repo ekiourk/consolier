@@ -12,6 +12,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::screens::form::FormScreen;
+use crate::screens::help::HelpScreen;
 use crate::screens::home::HomeScreen;
 use crate::screens::run::RunScreen;
 use crate::screens::section_run::SectionRunScreen;
@@ -42,6 +43,7 @@ pub enum Screen {
     Run(RunScreen),
     SectionRun(SectionRunScreen),
     Spec(SpecScreen),
+    Help(HelpScreen),
 }
 
 /// Fuzzy jump-anywhere overlay (ctrl+p or `/` on home).
@@ -419,6 +421,12 @@ impl App {
             }
             return;
         }
+        // F1: the manual, from anywhere (toggles off when already open).
+        if key.code == KeyCode::F(1) && !matches!(self.screens.last(), Some(Screen::Help(_))) {
+            tracing::debug!(target: "ui", "open help");
+            self.screens.push(Screen::Help(HelpScreen::new()));
+            return;
+        }
         // The easter egg watches every key, everywhere, without consuming any.
         if self.konami.feed(key.code) && !matches!(self.screens.last(), Some(Screen::Spec(_))) {
             tracing::info!(target: "ui", "🥚 the spec viewer has been found");
@@ -490,6 +498,7 @@ impl App {
             Some(Screen::Run(s)) => s.on_key(key),
             Some(Screen::SectionRun(s)) => s.on_key(key),
             Some(Screen::Spec(s)) => s.on_key(key),
+            Some(Screen::Help(s)) => s.on_key(key),
             None => Nav::Quit,
         };
         self.apply(nav);

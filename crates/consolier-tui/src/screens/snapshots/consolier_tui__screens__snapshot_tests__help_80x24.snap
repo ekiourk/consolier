@@ -1,0 +1,28 @@
+---
+source: crates/consolier-tui/src/screens/snapshot_tests.rs
+expression: "render(80, 24, |f| screen.render(f))"
+---
+┌ help ────────────┐┌ Using the TUI ───────────────────────────────────────────┐
+│Using the TUI     ││Using the TUI                                             │
+│Quickstart        ││                                                          │
+│Philosophy        ││`consolier --deck DIR` opens the deck's home screen. The h│
+│The deck spec     ││bottom of each screen lists the keys that work there, so e│
+│Plugins           ││also discoverable as you go.                              │
+│                  ││                                                          │
+│                  ││Screens                                                   │
+│                  ││                                                          │
+│                  ││**Home** shows the menu tree: sections, views (◨), and pro│
+│                  ││when destructive), with a doc panel describing the selecti│
+│                  ││                                                          │
+│                  ││**View** shows live data: a layout of tables, logs, gauges│
+│                  ││refreshed on the view's schedule. The first table is focal│
+│                  ││feeds `$selected` bindings in sibling widgets and the row-│
+│                  ││listed in the bottom bar.                                 │
+│                  ││                                                          │
+│                  ││**Form** collects a procedure's parameters, generated from│
+│                  ││into the highlighted field; ←/→ cycles choices, including │
+│                  ││live from the system. Enter runs. Nothing runs while a req│
+│                  ││empty.                                                    │
+│                  ││                                                          │
+└──────────────────┘└──────────────────────────────────────────────────────────┘
+ ←→/tab page   jk scroll   g/G top/bottom   esc close

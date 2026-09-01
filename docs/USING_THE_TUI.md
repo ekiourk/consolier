@@ -1,0 +1,66 @@
+# Using the TUI
+
+`consolier --deck DIR` opens the deck's home screen. The hint bar at the
+bottom of each screen lists the keys that work there, so everything below is
+also discoverable as you go.
+
+## Screens
+
+**Home** shows the menu tree: sections, views (◨), and procedures (▸, or ⚠
+when destructive), with a doc panel describing the selection.
+
+**View** shows live data: a layout of tables, logs, gauges, charts and more,
+refreshed on the view's schedule. The first table is focal. Its selected row
+feeds `$selected` bindings in sibling widgets and the row-aware actions
+listed in the bottom bar.
+
+**Form** collects a procedure's parameters, generated from the spec. Type
+into the highlighted field; ←/→ cycles choices, including options fetched
+live from the system. Enter runs. Nothing runs while a required field is
+empty.
+
+**Run** shows the step ladder with live verdicts on the left and streaming
+output on the right. esc cancels a running procedure.
+
+**Run-all**: `a` on a section runs everything in it sequentially. It never
+aborts on failure and skips destructive procedures; `e` exports the report.
+
+## Global keys
+
+| key | action |
+|-----|--------|
+| `ctrl+p` or `/` (home) | fuzzy palette: jump to any view or procedure |
+| `a` (home) | run every procedure of the selected section |
+| `F1` | this manual |
+| `F12` | log drawer (see below) |
+| `esc` | back / cancel / release focus |
+| `q` | quit (home) / back elsewhere |
+| `ctrl+c` | quit from anywhere, cancelling any run |
+
+Views add: `jk` to move, enter or an action key on the selected row, `/` to
+filter, `s`/`S` to sort by column and direction, `r` to refresh.
+
+## The log drawer (F12)
+
+The drawer shows everything the app does, down to DEBUG, always: connector
+calls with timings, run verdicts, plugin chatter.
+
+- `F12` opens it focused (accent border): `jk` scrolls, `l` cycles the
+  minimum level, `G` resumes following, `q` closes.
+- `esc` releases focus (dim border): the drawer stays open, tailing, while
+  the screen underneath takes every key again. `F12` refocuses.
+
+The log file (`consolier doctor` shows where) persists across sessions.
+`$CONSOLIER_LOG` filters the file only, never the drawer.
+
+## Forms in one breath
+
+Type to edit, `↑↓`/tab between fields, ←/→ toggles booleans and cycles
+choices, enter runs, esc backs out. Destructive procedures ask once more.
+
+## When something looks wrong
+
+A red panel where data should be is the data source's own error, and it
+names the command or endpoint that failed. An empty pane with a normal
+border means the call succeeded and there is simply nothing to show. F12 has
+the full story.

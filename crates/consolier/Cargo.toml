@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 clap = { workspace = true }
+clap_mangen = { workspace = true }
 consolier-connectors = { workspace = true }
 consolier-core = { workspace = true }
 consolier-expr = { workspace = true }

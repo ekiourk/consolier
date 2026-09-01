@@ -653,6 +653,12 @@ fn drawer_focus_state_machine_via_keys() {
 }
 
 #[test]
+fn help_screen() {
+    let mut screen = super::help::HelpScreen::new();
+    insta::assert_snapshot!("help_80x24", render(80, 24, |f| screen.render(f)));
+}
+
+#[test]
 fn palette_and_confirm_overlays() {
     use crate::app::{App, Confirm, Palette, Screen};
     let deck = deck();
