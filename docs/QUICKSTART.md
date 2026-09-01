@@ -8,6 +8,13 @@ From a release (Linux x86_64, macOS arm64):
 curl -fsSL https://raw.githubusercontent.com/ekiourk/consolier/master/scripts/install.sh | sh
 ```
 
+The installer checks the sha256 of what it downloads, and verifies the
+minisign signature too when `minisign` is on your PATH. The signing key:
+
+```
+RWRdK3kFAxrzQXq9OTTXSqw6if1IJ9HW2BXdKONDdTpPiWM3yX3nL30R
+```
+
 Or from source: `cargo install --path crates/consolier` (Rust ≥ 1.85).
 
 ## Your first deck

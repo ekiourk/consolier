@@ -15,6 +15,13 @@ consolier --deck mydeck        # the TUI
 consolier run --section Welcome --deck mydeck --junit report.xml   # headless
 ```
 
+Release artifacts are signed with [minisign](https://jedisct1.github.io/minisign/).
+The public key, also embedded in the installer, is:
+
+```
+RWRdK3kFAxrzQXq9OTTXSqw6if1IJ9HW2BXdKONDdTpPiWM3yX3nL30R
+```
+
 Documentation lives in [`docs/`](docs/) as plain Markdown, written once and
 rendered three ways: as [a web book](https://ekiourk.github.io/consolier/),
 inside the app (press `?`), and as the generated man page. Start with

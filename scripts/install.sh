@@ -27,6 +27,16 @@ if [ -s "$TMP/expected.sha256" ]; then
   ( cd "$TMP" && awk '{print $1"  consolier.tar.gz"}' expected.sha256 | sha256sum -c - >/dev/null ) \
     || { echo "sha256 mismatch" >&2; exit 1; }
 fi
+MINISIGN_PUB="RWRdK3kFAxrzQXq9OTTXSqw6if1IJ9HW2BXdKONDdTpPiWM3yX3nL30R"
+if command -v minisign >/dev/null 2>&1; then
+  if curl -fsSL "$URL.minisig" -o "$TMP/consolier.tar.gz.minisig" 2>/dev/null; then
+    minisign -Vm "$TMP/consolier.tar.gz" -x "$TMP/consolier.tar.gz.minisig" -P "$MINISIGN_PUB" >/dev/null \
+      || { echo "minisign verification FAILED" >&2; exit 1; }
+    echo "minisign signature verified"
+  else
+    echo "note: no signature published for this release; sha256 checked only" >&2
+  fi
+fi
 tar xzf "$TMP/consolier.tar.gz" -C "$TMP"
 mkdir -p "$BIN_DIR"
 install -m 0755 "$TMP/$ARTIFACT" "$BIN_DIR/consolier"
