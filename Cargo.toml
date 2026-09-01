@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "plugins/*"]
+# `cargo run`/`cargo build` at the root mean the app; the example plugin and
+# other members still build via --workspace or -p.
+default-members = ["crates/consolier"]
 
 [workspace.package]
 version = "0.1.0"
