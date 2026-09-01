@@ -1,0 +1,28 @@
+---
+source: crates/consolier-tui/src/screens/snapshot_tests.rs
+expression: "render(80, 24, |f| screen.render(f))"
+---
+┌ journal-errors — runnin┐┌ output (100 lines) (scrolled) ─────────────────────┐
+│      errors            ││log line 001                                        │
+│                        ││log line 002                                        │
+│                        ││log line 003                                        │
+│                        ││log line 004                                        │
+│                        ││log line 005                                        │
+│                        ││log line 006                                        │
+│                        ││log line 007                                        │
+│                        ││log line 008                                        │
+│                        ││log line 009                                        │
+│                        ││log line 010                                        │
+│                        ││log line 011                                        │
+│                        ││log line 012                                        │
+│                        ││log line 013                                        │
+│                        ││log line 014                                        │
+│                        ││log line 015                                        │
+│                        ││log line 016                                        │
+│                        ││log line 017                                        │
+│                        ││log line 018                                        │
+│                        ││log line 019                                        │
+│                        ││log line 020                                        │
+│                        ││log line 021                                        │
+└────────────────────────┘└────────────────────────────────────────────────────┘
+ esc cancel   jk scroll   G follow   params: {}

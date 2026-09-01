@@ -1,0 +1,345 @@
+//! Screen-level regression tests: every screen renders into a TestBackend at
+//! fixed sizes; insta diffs the character buffer against committed snapshots
+//! (`snapshots/*.snap`). Content and layout are covered; colors are not.
+//! To accept an intentional change: `INSTA_UPDATE=always cargo test -p
+//! consolier-tui`, review the .snap diff, commit it.
+
+use std::time::Duration;
+
+use consolier_core::{Report, RunEvent, SectionEvent, SectionReport, StepReport, Verdict};
+use consolier_spec::{Deck, DeckFile, LoadedSection, Procedure, Section, View};
+use indexmap::IndexMap;
+use ratatui::{Terminal, backend::TestBackend};
+use serde_json::json;
+
+use super::form::FormScreen;
+use super::home::HomeScreen;
+use super::run::RunScreen;
+use super::section_run::SectionRunScreen;
+use super::view::ViewScreen;
+
+fn render(width: u16, height: u16, draw: impl FnOnce(&mut ratatui::Frame)) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+    terminal.draw(draw).expect("draw");
+    let buffer = terminal.backend().buffer();
+    let area = buffer.area;
+    let mut out = String::new();
+    for y in area.top()..area.bottom() {
+        let mut line = String::new();
+        for x in area.left()..area.right() {
+            line.push_str(buffer[(x, y)].symbol());
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+const SECTION_YAML: &str = r#"
+section: Services
+doc: systemd units for the snapshot deck.
+views:
+  - name: Units
+    doc: All units; r restarts the selected one.
+    refresh: 5s
+    sources:
+      units: {exec: {cmd: ["systemctl", "list-units", "--output=json"]}}
+      journal: {exec: {cmd: ["journalctl", "-n", "50"]}}
+    layout:
+      direction: horizontal
+      children:
+        - size: "60%"
+          widget:
+            type: table
+            from: 'units | .json'
+            columns: [unit, active, description]
+            filter: true
+            highlight: {when: '.active != "active"', style: warn}
+        - size: "40%"
+          direction: vertical
+          children:
+            - widget: {type: keyvalue, from: 'units | .json[$selected]'}
+            - widget: {type: log, from: journal}
+    actions:
+      - {key: r, run: restart-unit, params: {unit: "{{ row.unit }}"}}
+procedures:
+  - name: restart-unit
+    doc: Restart a systemd unit and verify it comes back active.
+    destructive: true
+    params:
+      - {name: unit, type: string, required: true, pattern: '^[\w.@-]+$'}
+      - {name: wait, type: duration, default: 2s, doc: delay between state polls}
+      - {name: mode, type: choice, default: normal, choices: [normal, force]}
+    steps:
+      - {id: restart, exec: {cmd: ["systemctl", "restart", "{{ params.unit }}"]}}
+      - {id: state, exec: {cmd: ["systemctl", "is-active", "{{ params.unit }}"]}}
+  - name: journal-errors
+    doc: Journal errors since the last boot.
+    steps:
+      - {id: errors, exec: {cmd: ["journalctl", "-p", "err"]}}
+"#;
+
+fn deck() -> Deck {
+    let meta: DeckFile =
+        serde_yaml_ng::from_str("name: snapshot-deck\ndoc: a deck for tests\n").unwrap();
+    let section: Section = serde_yaml_ng::from_str(SECTION_YAML).unwrap();
+    Deck {
+        root: "/dev/null".into(),
+        meta,
+        sections: vec![LoadedSection {
+            file: "services.yaml".into(),
+            section,
+        }],
+    }
+}
+
+fn find_view(deck: &Deck, name: &str) -> View {
+    deck.sections[0]
+        .section
+        .views
+        .iter()
+        .find(|v| v.name == name)
+        .unwrap()
+        .clone()
+}
+
+fn find_procedure(deck: &Deck, name: &str) -> Procedure {
+    deck.sections[0]
+        .section
+        .procedures
+        .iter()
+        .find(|p| p.name == name)
+        .unwrap()
+        .clone()
+}
+
+fn units_snapshot() -> IndexMap<String, serde_json::Value> {
+    let mut data = IndexMap::new();
+    data.insert(
+        "units".to_string(),
+        json!({"success": true, "json": [
+            {"unit": "sshd.service", "active": "active", "description": "OpenSSH server"},
+            {"unit": "nginx.service", "active": "failed", "description": "Web server"},
+            {"unit": "cron.service", "active": "active", "description": "Scheduler"},
+        ]}),
+    );
+    data.insert(
+        "journal".to_string(),
+        json!({"success": true, "stdout": "Sep 01 12:00:00 host sshd[1]: started\nSep 01 12:00:01 host nginx[2]: exited\n"}),
+    );
+    data
+}
+
+#[test]
+fn home_screen() {
+    let deck = deck();
+    let mut screen = HomeScreen::new(&deck);
+    insta::assert_snapshot!("home_80x24", render(80, 24, |f| screen.render(f)));
+}
+
+#[test]
+fn view_screen_with_data() {
+    let deck = deck();
+    let mut screen = ViewScreen::new(find_view(&deck, "Units"));
+    screen.set_snapshot(units_snapshot());
+    insta::assert_snapshot!("view_units_80x24", render(80, 24, |f| screen.render(f)));
+    insta::assert_snapshot!("view_units_120x40", render(120, 40, |f| screen.render(f)));
+}
+
+#[test]
+fn view_screen_filtered() {
+    let deck = deck();
+    let mut screen = ViewScreen::new(find_view(&deck, "Units"));
+    screen.set_snapshot(units_snapshot());
+    // A first render teaches the screen its table is filterable (as in the
+    // real event loop, where drawing always precedes input).
+    let _ = render(80, 24, |f| screen.render(f));
+    // Type "/ngi<enter>" so only nginx remains; title shows the filter and 1/3.
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    for code in [
+        KeyCode::Char('/'),
+        KeyCode::Char('n'),
+        KeyCode::Char('g'),
+        KeyCode::Char('i'),
+        KeyCode::Enter,
+    ] {
+        let _ = screen.on_key(KeyEvent::from(code));
+    }
+    insta::assert_snapshot!(
+        "view_units_filtered_80x24",
+        render(80, 24, |f| screen.render(f))
+    );
+}
+
+#[test]
+fn form_screen() {
+    let deck = deck();
+    let mut prefill = IndexMap::new();
+    prefill.insert("unit".to_string(), "nginx.service".to_string());
+    let mut screen = FormScreen::new(find_procedure(&deck, "restart-unit"), &prefill);
+    insta::assert_snapshot!(
+        "form_restart_unit_80x24",
+        render(80, 24, |f| screen.render(f))
+    );
+}
+
+#[test]
+fn run_screen_streaming_and_finished() {
+    let deck = deck();
+    let procedure = find_procedure(&deck, "restart-unit");
+    let params = json!({"unit": "nginx.service", "wait": "2s", "mode": "normal"});
+    let mut screen = RunScreen::new(&procedure, params.clone());
+
+    screen.on_run_event(RunEvent::StepStarted {
+        index: 0,
+        id: Some("restart".into()),
+    });
+    for i in 1..=3 {
+        screen.on_run_event(RunEvent::Output {
+            line: format!("restarting… step output {i}"),
+        });
+    }
+    screen.on_run_event(RunEvent::StepFinished {
+        index: 0,
+        verdict: Verdict::Ok,
+        message: None,
+    });
+    screen.on_run_event(RunEvent::StepStarted {
+        index: 1,
+        id: Some("state".into()),
+    });
+    insta::assert_snapshot!(
+        "run_in_progress_80x24",
+        render(80, 24, |f| screen.render(f))
+    );
+
+    screen.on_run_event(RunEvent::StepFinished {
+        index: 1,
+        verdict: Verdict::Warn,
+        message: Some("state flapped once".into()),
+    });
+    screen.on_done(Report {
+        procedure: "restart-unit".into(),
+        verdict: Verdict::Warn,
+        steps: vec![
+            StepReport {
+                index: 0,
+                id: Some("restart".into()),
+                verdict: Verdict::Ok,
+                message: None,
+                duration: Duration::from_millis(150),
+                result: json!({"success": true}),
+            },
+            StepReport {
+                index: 1,
+                id: Some("state".into()),
+                verdict: Verdict::Warn,
+                message: Some("state flapped once".into()),
+                duration: Duration::from_millis(90),
+                result: json!({"success": true}),
+            },
+        ],
+        duration: Duration::from_millis(2340),
+        params,
+    });
+    insta::assert_snapshot!("run_finished_80x24", render(80, 24, |f| screen.render(f)));
+}
+
+#[test]
+fn run_screen_scrolled_to_top_keeps_full_window() {
+    let deck = deck();
+    let procedure = find_procedure(&deck, "journal-errors");
+    let mut screen = RunScreen::new(&procedure, json!({}));
+    for i in 1..=100 {
+        screen.on_run_event(RunEvent::Output {
+            line: format!("log line {i:03}"),
+        });
+    }
+    // Scroll far past the top: the pane must still show a FULL window
+    // starting at line 001 (the regression this suite exists for).
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    for _ in 0..500 {
+        let _ = screen.on_key(KeyEvent::from(KeyCode::Up));
+    }
+    insta::assert_snapshot!(
+        "run_scrolled_top_80x24",
+        render(80, 24, |f| screen.render(f))
+    );
+}
+
+#[test]
+fn section_run_screen() {
+    let mut screen = SectionRunScreen::new(
+        "Services".into(),
+        vec!["restart-unit".into(), "journal-errors".into()],
+    );
+    screen.on_event(SectionEvent::ProcedureStarted {
+        index: 0,
+        name: "restart-unit".into(),
+    });
+    screen.on_event(SectionEvent::ProcedureFinished {
+        index: 0,
+        verdict: Verdict::Skip,
+    });
+    screen.on_event(SectionEvent::ProcedureStarted {
+        index: 1,
+        name: "journal-errors".into(),
+    });
+    screen.on_event(SectionEvent::Run(RunEvent::Output {
+        line: "checking journal…".into(),
+    }));
+    screen.on_event(SectionEvent::ProcedureFinished {
+        index: 1,
+        verdict: Verdict::Ok,
+    });
+    screen.on_done(SectionReport {
+        section: "Services".into(),
+        verdict: Verdict::Ok,
+        reports: vec![],
+        duration: Duration::from_millis(1500),
+    });
+    insta::assert_snapshot!(
+        "section_run_finished_80x24",
+        render(80, 24, |f| screen.render(f))
+    );
+}
+
+#[test]
+fn palette_and_confirm_overlays() {
+    use crate::app::{App, Confirm, Palette, Screen};
+    let deck = deck();
+    let (events_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App {
+        deck: std::sync::Arc::new(deck),
+        profile: std::sync::Arc::new(json!({})),
+        registry: consolier_core::Registry::default(),
+        redact: consolier_core::Redactor::new(vec![]),
+        screens: Vec::new(),
+        confirm: None,
+        palette: None,
+        events_tx,
+        cancel_run: None,
+        quit: false,
+    };
+    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+
+    app.palette = Some(Palette {
+        input: "res".into(),
+        selected: 0,
+    });
+    insta::assert_snapshot!(
+        "palette_80x24",
+        render(80, 24, |f| super::render(&mut app, f))
+    );
+
+    app.palette = None;
+    app.confirm = Some(Confirm {
+        message: "Run destructive procedure restart-unit?".into(),
+        procedure: "restart-unit".into(),
+        params: json!({}),
+    });
+    insta::assert_snapshot!(
+        "confirm_80x24",
+        render(80, 24, |f| super::render(&mut app, f))
+    );
+}

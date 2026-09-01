@@ -1,0 +1,28 @@
+---
+source: crates/consolier-tui/src/screens/snapshot_tests.rs
+expression: "render(80, 24, |f| screen.render(f))"
+---
+┌ restart-unit — running…┐┌ output (3 lines) ──────────────────────────────────┐
+│OK    restart           ││restarting… step output 1                           │
+│  ⟳   state             ││restarting… step output 2                           │
+│                        ││restarting… step output 3                           │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+│                        ││                                                    │
+└────────────────────────┘└────────────────────────────────────────────────────┘
+ esc cancel   jk scroll   G follow   params: {"mode":"normal","unit":"nginx.serv

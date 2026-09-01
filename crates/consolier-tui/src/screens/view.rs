@@ -304,7 +304,9 @@ impl ViewScreen {
         area: Rect,
         first_table: &mut bool,
     ) {
-        let selected = self.selected();
+        // `$selected` binds the ORIGINAL source-array index of the focused
+        // table's selection — display order changes under filter/sort.
+        let selected = self.selected_original;
         match widget {
             Widget::Table {
                 from,

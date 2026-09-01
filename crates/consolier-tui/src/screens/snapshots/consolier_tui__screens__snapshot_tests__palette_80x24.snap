@@ -1,0 +1,28 @@
+---
+source: crates/consolier-tui/src/screens/snapshot_tests.rs
+expression: "render(80, 24, |f| super::render(&mut app, f))"
+---
+┌ snapshot-deck ───────────────────┐┌──────────────────────────────────────────┐
+│Services                          ││view: Units                               │
+│  ◨ Units                         ││                                          │
+│  ⚠ restart-unit                  ││All units; r restarts the selected one.   │
+│  ▸ ┌ jump to (ctrl+p) ──────────────────────────────────────────────────┐    │
+│    │› res▌                                                              │    │
+│    │◨ Units  — Services                                                 │    │
+│    │⚠ restart-unit  — Services                                          │    │
+│    │▸ journal-errors  — Services                                        │    │
+│    │                                                                    │    │
+│    │                                                                    │    │
+│    │                                                                    │    │
+│    │                                                                    │    │
+│    │                                                                    │    │
+│    │                                                                    │    │
+│    │                                                                    │    │
+│    │                                                                    │    │
+│    │                                                                    │    │
+│    │                                                                    │    │
+│    └────────────────────────────────────────────────────────────────────┘    │
+│                                  ││                                          │
+│                                  ││                                          │
+└──────────────────────────────────┘└──────────────────────────────────────────┘
+ ↑↓/jk move   enter open   a run-all section   / palette   q quit

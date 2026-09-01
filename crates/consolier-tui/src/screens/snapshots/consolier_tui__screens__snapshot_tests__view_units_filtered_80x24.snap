@@ -1,0 +1,28 @@
+---
+source: crates/consolier-tui/src/screens/snapshot_tests.rs
+expression: "render(80, 24, |f| screen.render(f))"
+---
+┌ units | .json (1/3) /ngi ────────────────────┐┌ units | .json[$selected] ────┐
+│unit            active         description    ││active      failed            │
+│nginx.service   failed         Web server     ││description Web server        │
+│                                              ││unit        nginx.service     │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              │└──────────────────────────────┘
+│                                              │┌ journal (2 lines) ───────────┐
+│                                              ││Sep 01 12:00:00 host sshd[1]: │
+│                                              ││Sep 01 12:00:01 host nginx[2]:│
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+└──────────────────────────────────────────────┘└──────────────────────────────┘
+ esc back   jk move   r refresh   / filter   s/S sort   r restart-unit

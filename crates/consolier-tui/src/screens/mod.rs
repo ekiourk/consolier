@@ -2,6 +2,8 @@ pub mod form;
 pub mod home;
 pub mod run;
 pub mod section_run;
+#[cfg(test)]
+mod snapshot_tests;
 pub mod view;
 
 use ratatui::Frame;

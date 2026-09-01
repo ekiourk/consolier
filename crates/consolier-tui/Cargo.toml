@@ -17,5 +17,9 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 
+[dev-dependencies]
+insta = { workspace = true }
+serde_yaml_ng = { workspace = true }
+
 [lints]
 workspace = true
