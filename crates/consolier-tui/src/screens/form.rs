@@ -105,7 +105,7 @@ impl FormScreen {
                         params,
                     };
                 }
-                self.error = Some("fix the highlighted fields".into());
+                self.error = Some("fill the required fields first (just type)".into());
             }
             KeyCode::Left | KeyCode::Right => {
                 if let Some(f) = self.fields.get_mut(i) {
@@ -156,10 +156,12 @@ impl FormScreen {
         ])
         .areas(frame.area());
 
+        let selected_index = self.selected();
         let rows: Vec<Row> = self
             .fields
             .iter()
-            .map(|f| {
+            .enumerate()
+            .map(|(i, f)| {
                 let label = format!("{}{}", f.name(), if f.spec.required { " *" } else { "" });
                 let hint = match f.kind() {
                     ParamType::Bool => " (←/→ toggles)",
@@ -167,7 +169,10 @@ impl FormScreen {
                     ParamType::Multichoice => " (comma-separated)",
                     _ => "",
                 };
-                let value = format!("{}{}", mask(f), hint);
+                // A visible cursor on the focused field: the form edits by
+                // simply typing, and the screen must say so.
+                let cursor = if i == selected_index { "▌" } else { "" };
+                let value = format!("{}{cursor}{}", mask(f), hint);
                 let mut row = Row::new([
                     Cell::from(label).style(theme::title_style()),
                     Cell::from(value),
@@ -214,11 +219,16 @@ impl FormScreen {
                 .block(Block::bordered()),
             doc,
         );
-        let error = self.error.clone().unwrap_or_default();
+        let status = match &self.error {
+            Some(e) => format!("✗ {e}"),
+            None => String::new(),
+        };
         super::hint_bar(
             frame,
             bar,
-            &format!(" type to edit   ↑↓ field   enter run   esc back   {error}"),
+            &format!(
+                " type into the highlighted field   ↑↓ switch   enter run   esc back   {status}"
+            ),
         );
     }
 }

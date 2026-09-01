@@ -3,7 +3,7 @@ source: crates/consolier-tui/src/screens/snapshot_tests.rs
 expression: "render(80, 24, |f| screen.render(f))"
 ---
 ┌ restart-unit — 3 param(s)  ⚠ destructive ────────────────────────────────────┐
-│unit *               nginx.service                                            │
+│unit *               nginx.service▌                                           │
 │wait                 2s                                                       │
 │mode                 normal (←/→ cycles)                                      │
 │                                                                              │
@@ -25,4 +25,4 @@ expression: "render(80, 24, |f| screen.render(f))"
 │Restart a systemd unit and verify it comes back active.                       │
 │                                                                              │
 └──────────────────────────────────────────────────────────────────────────────┘
- type to edit   ↑↓ field   enter run   esc back
+ type into the highlighted field   ↑↓ switch   enter run   esc back
