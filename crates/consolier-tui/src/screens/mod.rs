@@ -80,8 +80,10 @@ fn render_log_drawer(app: &mut App, frame: &mut Frame) {
     } else {
         ""
     };
+    // The buffer's floor is DEBUG; the title always names the level shown so
+    // nobody expects to find anything below the floor here.
     let filter = if app.logs_min_level == tracing::Level::DEBUG {
-        format!("{}", lines.len())
+        format!("{} ≥DEBUG", lines.len())
     } else {
         format!("{}/{total} ≥{}", lines.len(), app.logs_min_level)
     };

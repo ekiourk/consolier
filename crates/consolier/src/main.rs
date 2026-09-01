@@ -683,12 +683,18 @@ async fn cmd_tui(
     Ok(ExitCode::SUCCESS)
 }
 
-/// `$CONSOLIER_LOG` filters (default `info`); the file sink is best-effort.
+/// Per-sink filtering. The TUI drawer's ring buffer ALWAYS captures ≥DEBUG —
+/// its `l` filter must be complete over everything the app can say, so no
+/// env var may starve it. `$CONSOLIER_LOG` (default `info`) governs only the
+/// persistent sinks: the log file and, when headless, stderr.
 fn init_logging(ring: Option<std::sync::Arc<consolier_core::obs::LogBuffer>>, stderr: bool) {
+    use tracing_subscriber::Layer;
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
-    let filter = tracing_subscriber::EnvFilter::try_from_env("CONSOLIER_LOG")
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let env_filter = || {
+        tracing_subscriber::EnvFilter::try_from_env("CONSOLIER_LOG")
+            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"))
+    };
     let file = consolier_core::obs::log_file_path().and_then(|path| {
         std::fs::create_dir_all(path.parent()?).ok()?;
         std::fs::OpenOptions::new()
@@ -698,18 +704,22 @@ fn init_logging(ring: Option<std::sync::Arc<consolier_core::obs::LogBuffer>>, st
             .ok()
     });
     let registry = tracing_subscriber::registry()
-        .with(filter)
-        .with(ring.map(consolier_core::obs::RingLayer))
+        .with(ring.map(|buffer| {
+            consolier_core::obs::RingLayer(buffer)
+                .with_filter(tracing_subscriber::filter::LevelFilter::DEBUG)
+        }))
         .with(file.map(|f| {
             tracing_subscriber::fmt::layer()
                 .with_ansi(false)
                 .with_writer(std::sync::Mutex::new(f))
+                .with_filter(env_filter())
         }))
         .with(stderr.then(|| {
             tracing_subscriber::fmt::layer()
                 .without_time()
                 .with_target(false)
                 .with_writer(std::io::stderr)
+                .with_filter(env_filter())
         }));
     let _ = registry.try_init();
 }
@@ -749,7 +759,7 @@ fn cmd_doctor(deck_dir: &Path) -> anyhow::Result<ExitCode> {
 
     match consolier_core::obs::log_file_path() {
         Some(path) => println!(
-            "log file: {} (filter with $CONSOLIER_LOG; F12 in the TUI)",
+            "log file: {} ($CONSOLIER_LOG filters it, default info; the F12 drawer always captures ≥DEBUG)",
             path.display()
         ),
         None => println!("log file: none (no HOME)"),
