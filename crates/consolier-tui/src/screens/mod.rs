@@ -4,6 +4,7 @@ pub mod run;
 pub mod section_run;
 #[cfg(test)]
 mod snapshot_tests;
+pub mod spec;
 pub mod view;
 
 use ratatui::Frame;
@@ -21,6 +22,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         Some(Screen::Form(s)) => s.render(frame),
         Some(Screen::Run(s)) => s.render(frame),
         Some(Screen::SectionRun(s)) => s.render(frame),
+        Some(Screen::Spec(s)) => s.render(frame),
         None => {}
     }
     if let Some(confirm) = &app.confirm {

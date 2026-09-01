@@ -1,0 +1,28 @@
+---
+source: crates/consolier-tui/src/screens/snapshot_tests.rs
+expression: "render(80, 24, |f| super::render(&mut app, f))"
+---
+┌ 🥚  egg-deck — the spec behind this TUI (50 lines) ───────────────────────────┐
+│This entire interface — every menu, view, form, and check —                   │
+│was generated from the YAML below. Edit it, and the TUI follows.              │
+│                                                                              │
+│──── deck.yaml ────                                                           │
+│name: egg-deck                                                                │
+│                                                                              │
+│──── s.yaml ────                                                              │
+│                                                                              │
+│section: Services                                                             │
+│doc: systemd units for the snapshot deck.                                     │
+│views:                                                                        │
+│  - name: Units                                                               │
+│    doc: All units; r restarts the selected one.                              │
+│    refresh: 5s                                                               │
+│    sources:                                                                  │
+│      units: {exec: {cmd: ["systemctl", "list-units", "--output=json"]}}      │
+│      journal: {exec: {cmd: ["journalctl", "-n", "50"]}}                      │
+│    layout:                                                                   │
+│      direction: horizontal                                                   │
+│      children:                                                               │
+│        - size: "60%"                                                         │
+└──────────────────────────────────────────────────────────────────────────────┘
+ jk scroll   g/G top/bottom   esc back   (you found it)

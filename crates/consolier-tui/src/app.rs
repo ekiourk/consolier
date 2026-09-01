@@ -14,6 +14,7 @@ use crate::screens::form::FormScreen;
 use crate::screens::home::HomeScreen;
 use crate::screens::run::RunScreen;
 use crate::screens::section_run::SectionRunScreen;
+use crate::screens::spec::{KonamiDetector, SpecScreen};
 use crate::screens::view::ViewScreen;
 
 /// Anything arriving from outside the render loop.
@@ -34,6 +35,7 @@ pub enum Screen {
     Form(FormScreen),
     Run(RunScreen),
     SectionRun(SectionRunScreen),
+    Spec(SpecScreen),
 }
 
 /// Fuzzy jump-anywhere overlay (ctrl+p or `/` on home).
@@ -112,6 +114,7 @@ pub struct App {
     pub screens: Vec<Screen>,
     pub confirm: Option<Confirm>,
     pub palette: Option<Palette>,
+    pub konami: KonamiDetector,
     pub events_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
     pub cancel_run: Option<CancellationToken>,
     pub quit: bool,
@@ -301,8 +304,13 @@ impl App {
         }
     }
 
-    fn on_key(&mut self, key: KeyEvent) {
+    pub(crate) fn on_key(&mut self, key: KeyEvent) {
         if key.kind != KeyEventKind::Press {
+            return;
+        }
+        // The easter egg watches every key, everywhere, without consuming any.
+        if self.konami.feed(key.code) && !matches!(self.screens.last(), Some(Screen::Spec(_))) {
+            self.screens.push(Screen::Spec(SpecScreen::new(&self.deck)));
             return;
         }
         // Global: ctrl-c quits, confirm modal eats keys first.
@@ -369,6 +377,7 @@ impl App {
             Some(Screen::Form(s)) => s.on_key(key),
             Some(Screen::Run(s)) => s.on_key(key),
             Some(Screen::SectionRun(s)) => s.on_key(key),
+            Some(Screen::Spec(s)) => s.on_key(key),
             None => Nav::Quit,
         };
         self.apply(nav);
@@ -472,6 +481,7 @@ pub async fn run_tui(
         screens: Vec::new(),
         confirm: None,
         palette: None,
+        konami: KonamiDetector::default(),
         events_tx,
         cancel_run: None,
         quit: false,

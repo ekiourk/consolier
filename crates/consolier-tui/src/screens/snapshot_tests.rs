@@ -305,6 +305,46 @@ fn section_run_screen() {
 }
 
 #[test]
+fn spec_easter_egg_via_konami() {
+    use crate::app::{App, Screen};
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    // A deck that exists on disk so the egg can read its own YAML back.
+    let dir = std::env::temp_dir().join(format!("consolier-egg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("deck.yaml"), "name: egg-deck\n").unwrap();
+    std::fs::write(dir.join("s.yaml"), SECTION_YAML).unwrap();
+    let deck = consolier_spec::load_deck(&dir).unwrap();
+
+    let (events_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App {
+        deck: std::sync::Arc::new(deck),
+        profile: std::sync::Arc::new(json!({})),
+        registry: consolier_core::Registry::default(),
+        redact: consolier_core::Redactor::new(vec![]),
+        screens: Vec::new(),
+        confirm: None,
+        palette: None,
+        konami: Default::default(),
+        events_tx,
+        cancel_run: None,
+        quit: false,
+    };
+    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+    for code in super::spec::KONAMI {
+        app.on_key(KeyEvent::from(code));
+    }
+    assert!(
+        matches!(app.screens.last(), Some(Screen::Spec(_))),
+        "egg did not open"
+    );
+    insta::assert_snapshot!(
+        "spec_egg_80x24",
+        render(80, 24, |f| super::render(&mut app, f))
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn palette_and_confirm_overlays() {
     use crate::app::{App, Confirm, Palette, Screen};
     let deck = deck();
@@ -317,6 +357,7 @@ fn palette_and_confirm_overlays() {
         screens: Vec::new(),
         confirm: None,
         palette: None,
+        konami: Default::default(),
         events_tx,
         cancel_run: None,
         quit: false,
