@@ -4,7 +4,7 @@
 
 #![cfg(feature = "grpc")]
 
-use consolier_core::{CallCtx, Connector};
+use consolier_core::CallCtx;
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
