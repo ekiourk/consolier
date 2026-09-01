@@ -50,8 +50,11 @@ async fn tcp(target: &str) -> Value {
 }
 
 async fn dns(host: &str) -> Value {
-    let resolver = match hickory_resolver::TokioAsyncResolver::tokio_from_system_conf() {
-        Ok(r) => r,
+    let resolver = match hickory_resolver::TokioResolver::builder_tokio() {
+        Ok(builder) => match builder.build() {
+            Ok(r) => r,
+            Err(e) => return json!({"success": false, "error": format!("resolver: {e}")}),
+        },
         Err(e) => return json!({"success": false, "error": format!("resolver: {e}")}),
     };
     match resolver.lookup_ip(host).await {

@@ -18,6 +18,8 @@ jobs:
             runner: macos-14
             artifact: consolier-aarch64-macos
     runs-on: ${{ matrix.runner }}
+    env:
+      MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -35,8 +37,6 @@ jobs:
         run: target/${{ matrix.target }}/release/consolier man-page > consolier.1
       - name: sign (minisign)
         if: env.MINISIGN_SECRET_KEY != ''
-        env:
-          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get install -y minisign
