@@ -70,7 +70,7 @@ async fn install_verifies_signature_and_updates() {
     let dest = repo_dir.root.join("dest");
 
     // Signed install succeeds with the right key.
-    let verifier = Verifier::new(&[repo_dir.pk_b64.clone()], false).unwrap();
+    let verifier = Verifier::new(std::slice::from_ref(&repo_dir.pk_b64), false).unwrap();
     let (binary, version) = install(&repo, &verifier, "demo", None, &dest)
         .await
         .unwrap();
