@@ -1,0 +1,194 @@
+use async_trait::async_trait;
+use consolier_core::{CallCtx, Connector, ConnectorError};
+use consolier_spec::{Connection, K8sOp, KubernetesCall};
+use k8s_openapi::api::core::v1::Pod;
+use kube::api::{Api, AttachParams, DynamicObject, ListParams, LogParams};
+use kube::config::{KubeConfigOptions, Kubeconfig};
+use kube::core::GroupVersionKind;
+use kube::{Client, Config};
+use serde_json::{Value, json};
+use tokio::io::AsyncReadExt;
+
+pub struct KubernetesConnector;
+
+#[async_trait]
+impl Connector for KubernetesConnector {
+    fn kind(&self) -> &'static str {
+        "kubernetes"
+    }
+
+    async fn execute(&self, payload: Value, ctx: &CallCtx) -> Result<Value, ConnectorError> {
+        let call: KubernetesCall =
+            serde_json::from_value(payload).map_err(|e| ConnectorError::Failed(e.to_string()))?;
+        let work = run(&call, ctx);
+        let result = tokio::select! {
+            r = work => r,
+            _ = ctx.cancel.cancelled() => return Err(ConnectorError::Cancelled),
+        };
+        Ok(result.unwrap_or_else(|e| json!({"success": false, "error": e})))
+    }
+}
+
+async fn client_for(call: &KubernetesCall, ctx: &CallCtx) -> Result<(Client, String), String> {
+    let mut context = None;
+    let mut namespace = None;
+    let mut kubeconfig = None;
+    if let Some(name) = &call.conn {
+        match ctx.connections.get(name) {
+            Some(Connection::Kubernetes {
+                context: c,
+                namespace: n,
+                kubeconfig: k,
+            }) => {
+                context = c.clone();
+                namespace = n.clone();
+                kubeconfig = k.clone();
+            }
+            Some(_) => return Err(format!("connection {name:?} is not kubernetes")),
+            None => return Err(format!("unknown connection {name:?}")),
+        }
+    }
+
+    let options = KubeConfigOptions {
+        context: context.clone(),
+        ..Default::default()
+    };
+    let config = match &kubeconfig {
+        Some(path) => {
+            let kc = Kubeconfig::read_from(path).map_err(|e| format!("kubeconfig {path}: {e}"))?;
+            Config::from_custom_kubeconfig(kc, &options)
+                .await
+                .map_err(|e| e.to_string())?
+        }
+        None if context.is_some() => Config::from_kubeconfig(&options)
+            .await
+            .map_err(|e| e.to_string())?,
+        None => Config::infer().await.map_err(|e| e.to_string())?,
+    };
+    let default_ns = call
+        .namespace
+        .clone()
+        .or(namespace)
+        .unwrap_or_else(|| config.default_namespace.clone());
+    let client = Client::try_from(config).map_err(|e| e.to_string())?;
+    Ok((client, default_ns))
+}
+
+fn gvk_of(call: &KubernetesCall) -> Result<GroupVersionKind, String> {
+    let kind = call.kind.clone().ok_or("kubernetes call needs `kind`")?;
+    let api_version = call.api_version.clone().unwrap_or_else(|| "v1".into());
+    let (group, version) = match api_version.split_once('/') {
+        Some((g, v)) => (g.to_string(), v.to_string()),
+        None => (String::new(), api_version),
+    };
+    Ok(GroupVersionKind {
+        group,
+        version,
+        kind,
+    })
+}
+
+/// Strip the noisiest metadata so results stay readable in tables/trees.
+fn slim(mut obj: Value) -> Value {
+    if let Some(meta) = obj.get_mut("metadata").and_then(Value::as_object_mut) {
+        meta.remove("managedFields");
+        meta.remove("annotations");
+    }
+    obj
+}
+
+async fn run(call: &KubernetesCall, ctx: &CallCtx) -> Result<Value, String> {
+    let (client, ns) = client_for(call, ctx).await?;
+    match call.op {
+        K8sOp::Get | K8sOp::List => {
+            let gvk = gvk_of(call)?;
+            let (ar, caps) = kube::discovery::pinned_kind(&client, &gvk)
+                .await
+                .map_err(|e| format!("discovery for {}/{}: {e}", gvk.api_version(), gvk.kind))?;
+            let api: Api<DynamicObject> = if caps.scope == kube::discovery::Scope::Cluster {
+                Api::all_with(client, &ar)
+            } else {
+                Api::namespaced_with(client, &ns, &ar)
+            };
+            match call.op {
+                K8sOp::Get => {
+                    let name = call.name.as_deref().ok_or("get needs `name`")?;
+                    let obj = api.get(name).await.map_err(|e| e.to_string())?;
+                    let v = slim(serde_json::to_value(&obj).map_err(|e| e.to_string())?);
+                    Ok(json!({"success": true, "object": v}))
+                }
+                _ => {
+                    let mut lp = ListParams::default();
+                    if let Some(sel) = &call.selector {
+                        lp = lp.labels(sel);
+                    }
+                    let list = api.list(&lp).await.map_err(|e| e.to_string())?;
+                    let items: Vec<Value> = list
+                        .items
+                        .into_iter()
+                        .map(|o| slim(serde_json::to_value(&o).unwrap_or(Value::Null)))
+                        .collect();
+                    Ok(json!({"success": true, "count": items.len(), "items": items}))
+                }
+            }
+        }
+        K8sOp::Logs => {
+            let name = call.name.as_deref().ok_or("logs needs `name` (a pod)")?;
+            let pods: Api<Pod> = Api::namespaced(client, &ns);
+            let lp = LogParams {
+                container: call.container.clone(),
+                tail_lines: Some(500),
+                ..Default::default()
+            };
+            let text = pods.logs(name, &lp).await.map_err(|e| e.to_string())?;
+            for line in text.lines() {
+                ctx.emit_line(line);
+            }
+            Ok(json!({"success": true, "stdout": text}))
+        }
+        K8sOp::Exec => {
+            let name = call.name.as_deref().ok_or("exec needs `name` (a pod)")?;
+            if call.cmd.is_empty() {
+                return Err("exec needs `cmd`".into());
+            }
+            let pods: Api<Pod> = Api::namespaced(client, &ns);
+            let mut ap = AttachParams::default().stdout(true).stderr(true);
+            if let Some(c) = &call.container {
+                ap = ap.container(c.clone());
+            }
+            let mut attached = pods
+                .exec(name, call.cmd.clone(), &ap)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut stdout = String::new();
+            let mut stderr = String::new();
+            if let Some(mut s) = attached.stdout() {
+                let _ = s.read_to_string(&mut stdout).await;
+            }
+            if let Some(mut s) = attached.stderr() {
+                let _ = s.read_to_string(&mut stderr).await;
+            }
+            let status = match attached.take_status() {
+                Some(f) => f.await,
+                None => None,
+            };
+            let ok = status
+                .as_ref()
+                .is_none_or(|s| s.status.as_deref() == Some("Success"));
+            for line in stdout.lines().chain(stderr.lines()) {
+                ctx.emit_line(line);
+            }
+            let parsed: Value = serde_json::from_str(stdout.trim()).unwrap_or(Value::Null);
+            Ok(json!({
+                "success": ok,
+                "stdout": stdout,
+                "stderr": stderr,
+                "json": parsed,
+                "status": status.map(|s| s.status).unwrap_or(None),
+            }))
+        }
+        K8sOp::Watch => {
+            Err("watch op lands in a later milestone; use `list` with a view refresh".into())
+        }
+    }
+}

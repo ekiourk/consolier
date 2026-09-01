@@ -7,22 +7,34 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-default = ["exec", "net"]
+default = ["exec", "net", "http", "sql", "kubernetes"]
 exec = []
 net = ["dep:hickory-resolver", "dep:reqwest", "dep:rustls", "dep:rustls-pki-types", "dep:tokio-rustls", "dep:x509-parser"]
+http = ["dep:reqwest"]
+sql = ["dep:sqlx"]
+kubernetes = ["dep:kube", "dep:k8s-openapi", "dep:http"]
 
 [dependencies]
 async-trait = { workspace = true }
 consolier-core = { workspace = true }
 consolier-spec = { workspace = true }
 hickory-resolver = { workspace = true, optional = true }
+http = { workspace = true, optional = true }
+indexmap = { workspace = true }
+k8s-openapi = { workspace = true, optional = true }
+kube = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 rustls-pki-types = { workspace = true, optional = true }
 serde_json = { workspace = true }
+sqlx = { workspace = true, optional = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true, optional = true }
 x509-parser = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+tokio-util = { workspace = true }
 
 [lints]
 workspace = true

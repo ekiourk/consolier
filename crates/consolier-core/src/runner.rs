@@ -437,7 +437,10 @@ async fn run_call_once(
         last = match outcome {
             Ok(mut result) => {
                 let ok = call_success(&result);
-                if let Some(t) = &step.transform {
+                // A failed call keeps its own error; transform only shapes successes.
+                if let Some(t) = &step.transform
+                    && ok
+                {
                     match eval(t, &result) {
                         Ok(mut out) => {
                             result = if out.len() == 1 {

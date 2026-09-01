@@ -63,6 +63,11 @@ enum Cmd {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Environment sanity: deck, connectors, kubeconfig, terminal.
+    Doctor {
+        #[arg(long, default_value = ".")]
+        deck: PathBuf,
+    },
 }
 
 fn parse_kv(s: &str) -> Result<(String, String), String> {
@@ -107,6 +112,7 @@ fn run() -> anyhow::Result<ExitCode> {
             deck,
             profile,
         } => tokio_main(cmd_view(view, deck, profile)),
+        Cmd::Doctor { deck } => cmd_doctor(&deck),
     }
 }
 
@@ -269,5 +275,44 @@ async fn cmd_tui(deck_dir: PathBuf, profile: Option<String>) -> anyhow::Result<E
     let (deck, profile) = load_checked(&deck_dir, profile.as_deref())?;
     let registry = consolier_connectors::builtin_registry();
     consolier_tui::run_tui(deck, profile, registry).await?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn cmd_doctor(deck_dir: &Path) -> anyhow::Result<ExitCode> {
+    println!("consolier {}", env!("CARGO_PKG_VERSION"));
+    let registry = consolier_connectors::builtin_registry();
+    println!("connectors: {}", registry.kinds().join(", "));
+
+    match consolier::validate_deck(deck_dir, None) {
+        Ok(outcome) => {
+            let errors = outcome.errors().count();
+            println!(
+                "deck: {} at {} — {}",
+                outcome.deck.meta.name,
+                deck_dir.display(),
+                if errors == 0 {
+                    "valid".into()
+                } else {
+                    format!("{errors} error(s), run `consolier validate`")
+                }
+            );
+        }
+        Err(e) => println!("deck: none usable at {} ({e:#})", deck_dir.display()),
+    }
+
+    let kubeconfig = std::env::var("KUBECONFIG").ok().filter(|s| !s.is_empty());
+    let default_kc = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".kube/config"));
+    match (&kubeconfig, &default_kc) {
+        (Some(path), _) => println!("kubeconfig: $KUBECONFIG={path}"),
+        (None, Some(path)) if path.is_file() => println!("kubeconfig: {}", path.display()),
+        _ if std::env::var("KUBERNETES_SERVICE_HOST").is_ok() => {
+            println!("kubeconfig: in-cluster service account")
+        }
+        _ => println!("kubeconfig: none found (kubernetes connector will fail)"),
+    }
+
+    let term = std::env::var("TERM").unwrap_or_default();
+    let colorterm = std::env::var("COLORTERM").unwrap_or_default();
+    println!("terminal: TERM={term} COLORTERM={colorterm}");
     Ok(ExitCode::SUCCESS)
 }
