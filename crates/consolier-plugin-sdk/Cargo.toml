@@ -1,10 +1,14 @@
 [package]
 name = "consolier-plugin-sdk"
-description = "consolier: placeholder crate, implemented from M1 onwards"
+description = "Write consolier plugins in Rust: implement Plugin, call serve_stdio()"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+
+[dependencies]
+consolier-plugin = { workspace = true }
+serde_json = { workspace = true }
 
 [lints]
 workspace = true

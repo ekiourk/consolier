@@ -1,10 +1,20 @@
 [package]
 name = "consolier-plugin"
-description = "consolier: placeholder crate, implemented from M1 onwards"
+description = "consolier plugin contract: wire protocol, stdio host, manager, connector router"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+
+[dependencies]
+async-trait = { workspace = true }
+consolier-core = { workspace = true }
+consolier-spec = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
 
 [lints]
 workspace = true

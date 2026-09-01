@@ -375,6 +375,7 @@ dependencies = [
  "consolier-connectors",
  "consolier-core",
  "consolier-expr",
+ "consolier-plugin",
  "consolier-spec",
  "consolier-tui",
  "serde_json",
@@ -436,10 +437,24 @@ dependencies = [
 [[package]]
 name = "consolier-plugin"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "consolier-core",
+ "consolier-spec",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+]
 
 [[package]]
 name = "consolier-plugin-sdk"
 version = "0.1.0"
+dependencies = [
+ "consolier-plugin",
+ "serde_json",
+]
 
 [[package]]
 name = "consolier-registry"
@@ -817,6 +832,17 @@ checksum = "5a23add41df1562121a9393cb065eab5146a1242410f23a644851e90cfd669d2"
 dependencies = [
  "parking",
  "pin-project-lite",
+]
+
+[[package]]
+name = "example-echo"
+version = "0.1.0"
+dependencies = [
+ "consolier-plugin",
+ "consolier-plugin-sdk",
+ "serde_json",
+ "tokio",
+ "tokio-util",
 ]
 
 [[package]]

@@ -12,6 +12,7 @@ clap = { workspace = true }
 consolier-connectors = { workspace = true }
 consolier-core = { workspace = true }
 consolier-expr = { workspace = true }
+consolier-plugin = { workspace = true }
 consolier-spec = { workspace = true }
 consolier-tui = { workspace = true }
 serde_json = { workspace = true }

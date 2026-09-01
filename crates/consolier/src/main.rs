@@ -77,6 +77,17 @@ enum Cmd {
         #[arg(long, default_value = ".")]
         deck: PathBuf,
     },
+    /// Manage plugins (install/list/approve/...).
+    #[command(subcommand)]
+    Plugin(PluginCmd),
+}
+
+#[derive(Subcommand)]
+enum PluginCmd {
+    /// Review a plugin's declared permissions and allow it to run.
+    Approve { name: String },
+    /// Installed and approved plugins.
+    List,
 }
 
 fn parse_kv(s: &str) -> Result<(String, String), String> {
@@ -139,6 +150,56 @@ fn run() -> anyhow::Result<ExitCode> {
             profile,
         } => tokio_main(cmd_view(view, deck, profile)),
         Cmd::Doctor { deck } => cmd_doctor(&deck),
+        Cmd::Plugin(cmd) => tokio_main(cmd_plugin(cmd)),
+    }
+}
+
+async fn cmd_plugin(cmd: PluginCmd) -> anyhow::Result<ExitCode> {
+    match cmd {
+        PluginCmd::Approve { name } => {
+            let Some(binary) = consolier_plugin::PluginManager::find_binary(&name) else {
+                anyhow::bail!(
+                    "plugin {name:?} is not installed (no consolier-plugin-{name} found)"
+                );
+            };
+            let handle = consolier_plugin::PluginHandle::spawn(&name, &binary).await?;
+            println!(
+                "{} v{} — {}
+declared permissions:
+{}",
+                handle.manifest.name,
+                handle.manifest.version,
+                binary.display(),
+                handle.manifest.permissions.describe(),
+            );
+            let path = consolier_plugin::approve_plugin(&name)?;
+            println!("approved (recorded in {})", path.display());
+            Ok(ExitCode::SUCCESS)
+        }
+        PluginCmd::List => {
+            let approved = consolier_plugin::approved_plugins();
+            if let Some(dir) = consolier_plugin::plugin_data_dir()
+                && dir.is_dir()
+            {
+                for entry in std::fs::read_dir(&dir)?.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    let mark = if approved.contains(&name) {
+                        "approved"
+                    } else {
+                        "NOT approved"
+                    };
+                    println!("{name}  (installed, {mark})");
+                }
+            }
+            for name in &approved {
+                if consolier_plugin::PluginManager::find_binary(name).is_some_and(|p| {
+                    !p.starts_with(consolier_plugin::plugin_data_dir().unwrap_or_default())
+                }) {
+                    println!("{name}  (on $PATH, approved)");
+                }
+            }
+            Ok(ExitCode::SUCCESS)
+        }
     }
 }
 
@@ -196,6 +257,16 @@ fn load_checked(
     let mut deck = outcome.deck;
     let mut profile =
         consolier_spec::resolve_profile(&deck, profile).map_err(|e| anyhow::anyhow!(e))?;
+    if let Some(requires) = &deck.meta.requires {
+        for plugin in &requires.plugins {
+            if consolier_plugin::PluginManager::find_binary(plugin).is_none() {
+                anyhow::bail!(
+                    "this deck requires plugin {plugin:?}, which is not installed; \
+                     run `consolier plugin install {plugin}`"
+                );
+            }
+        }
+    }
     let secrets = consolier::resolve_deck_secrets(&mut deck, &mut profile)?;
     Ok((deck, profile, consolier_core::Redactor::new(secrets)))
 }
@@ -215,7 +286,7 @@ async fn cmd_run(
         .clone();
     let params = consolier::build_params(&proc, &params)?;
 
-    let registry = consolier_connectors::builtin_registry();
+    let registry = full_registry();
     let cancel = CancellationToken::new();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
@@ -306,7 +377,7 @@ async fn cmd_run_section(
         let known: Vec<&String> = deck.sections.iter().map(|ls| &ls.section.section).collect();
         anyhow::bail!("no section named {section:?} (sections: {known:?})");
     }
-    let registry = consolier_connectors::builtin_registry();
+    let registry = full_registry();
     let cancel = CancellationToken::new();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
@@ -374,7 +445,7 @@ async fn cmd_view(
     let v = consolier::find_view(&deck, &view)
         .ok_or_else(|| anyhow::anyhow!("no view named {view:?} in this deck"))?
         .clone();
-    let registry = consolier_connectors::builtin_registry();
+    let registry = full_registry();
     let snapshot = consolier_core::snapshot_view(&registry, &deck, &v, &profile, &redact).await;
     println!("{}", serde_json::to_string_pretty(&snapshot)?);
     Ok(ExitCode::SUCCESS)
@@ -392,14 +463,14 @@ fn write_out(path: &PathBuf, text: &str) -> anyhow::Result<()> {
 
 async fn cmd_tui(deck_dir: PathBuf, profile: Option<String>) -> anyhow::Result<ExitCode> {
     let (deck, profile, redact) = load_checked(&deck_dir, profile.as_deref())?;
-    let registry = consolier_connectors::builtin_registry();
+    let registry = full_registry();
     consolier_tui::run_tui(deck, profile, registry, redact).await?;
     Ok(ExitCode::SUCCESS)
 }
 
 fn cmd_doctor(deck_dir: &Path) -> anyhow::Result<ExitCode> {
     println!("consolier {}", env!("CARGO_PKG_VERSION"));
-    let registry = consolier_connectors::builtin_registry();
+    let registry = full_registry();
     println!("connectors: {}", registry.kinds().join(", "));
 
     match consolier::validate_deck(deck_dir, None) {
@@ -434,4 +505,15 @@ fn cmd_doctor(deck_dir: &Path) -> anyhow::Result<ExitCode> {
     let colorterm = std::env::var("COLORTERM").unwrap_or_default();
     println!("terminal: TERM={term} COLORTERM={colorterm}");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Built-ins plus the plugin router (approved plugins only).
+fn full_registry() -> consolier_core::Registry {
+    let mut registry = consolier_connectors::builtin_registry();
+    let manager = std::sync::Arc::new(consolier_plugin::PluginManager::default());
+    registry.register(std::sync::Arc::new(consolier_plugin::PluginRouter::new(
+        manager,
+        consolier_plugin::approved_plugins(),
+    )));
+    registry
 }

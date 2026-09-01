@@ -1,0 +1,24 @@
+[package]
+name = "example-echo"
+description = "Reference consolier plugin; doubles as the protocol conformance suite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "consolier-plugin-echo"
+path = "src/main.rs"
+
+[dependencies]
+consolier-plugin-sdk = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+consolier-plugin = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+
+[lints]
+workspace = true

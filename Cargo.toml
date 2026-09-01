@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "plugins/*"]
 
 [workspace.package]
 version = "0.1.0"
@@ -42,6 +42,8 @@ x509-parser = "0.16"
 consolier-core = { path = "crates/consolier-core" }
 consolier-connectors = { path = "crates/consolier-connectors" }
 consolier-tui = { path = "crates/consolier-tui" }
+consolier-plugin = { path = "crates/consolier-plugin" }
+consolier-plugin-sdk = { path = "crates/consolier-plugin-sdk" }
 
 consolier-spec = { path = "crates/consolier-spec" }
 consolier-expr = { path = "crates/consolier-expr" }
