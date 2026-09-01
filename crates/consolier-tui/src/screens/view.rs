@@ -12,6 +12,39 @@ use crate::app::Nav;
 use crate::data;
 use crate::theme;
 
+/// JSON as an indented tree, arrays as `[i]`, depth-capped.
+fn tree_lines(value: &Value, depth: usize, out: &mut Vec<String>) {
+    if depth > 7 || out.len() > 500 {
+        return;
+    }
+    let pad = "  ".repeat(depth);
+    match value {
+        Value::Object(map) => {
+            for (k, v) in map {
+                match v {
+                    Value::Object(_) | Value::Array(_) => {
+                        out.push(format!("{pad}▸ {k}"));
+                        tree_lines(v, depth + 1, out);
+                    }
+                    other => out.push(format!("{pad}{k}: {}", crate::data::cell(other))),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (i, v) in items.iter().enumerate() {
+                match v {
+                    Value::Object(_) | Value::Array(_) => {
+                        out.push(format!("{pad}▸ [{i}]"));
+                        tree_lines(v, depth + 1, out);
+                    }
+                    other => out.push(format!("{pad}[{i}]: {}", crate::data::cell(other))),
+                }
+            }
+        }
+        other => out.push(format!("{pad}{}", crate::data::cell(other))),
+    }
+}
+
 pub struct ViewScreen {
     pub view: View,
     snapshot: IndexMap<String, Value>,
@@ -28,6 +61,10 @@ pub struct ViewScreen {
     filter_editing: bool,
     /// (column index, ascending); seeded from the table's `sort` column.
     sort: Option<(usize, bool)>,
+    /// Numeric history per sparkline/chart binding, fed on every snapshot.
+    history: std::collections::HashMap<String, Vec<f64>>,
+    active_tab: usize,
+    tab_count: usize,
 }
 
 impl ViewScreen {
@@ -46,6 +83,9 @@ impl ViewScreen {
             filter: String::new(),
             filter_editing: false,
             sort: None,
+            history: std::collections::HashMap::new(),
+            active_tab: 0,
+            tab_count: 0,
         }
     }
 
@@ -53,6 +93,36 @@ impl ViewScreen {
         self.snapshot = data;
         self.last_refresh = Some(Instant::now());
         self.fetching = false;
+        let layout = self.view.layout.clone();
+        self.feed_history(&layout);
+    }
+
+    /// Push the current value of every sparkline/chart binding into history.
+    fn feed_history(&mut self, node: &LayoutNode) {
+        if let Some(w) = &node.widget {
+            match w {
+                Widget::Sparkline { from, history } | Widget::Chart { from, history } => {
+                    let cap = history.unwrap_or(240).max(2) as usize;
+                    if let Some(n) = data::as_number(&data::resolve_from(from, &self.snapshot, 0)) {
+                        let series = self.history.entry(from.clone()).or_default();
+                        series.push(n);
+                        let excess = series.len().saturating_sub(cap);
+                        if excess > 0 {
+                            series.drain(..excess);
+                        }
+                    }
+                }
+                Widget::Tabs { tabs } => {
+                    for t in tabs.clone() {
+                        self.feed_history(&t.layout);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for child in node.children.clone() {
+            self.feed_history(&child);
+        }
     }
 
     pub fn refresh_due(&mut self, every: std::time::Duration) -> bool {
@@ -128,6 +198,10 @@ impl ViewScreen {
                 if let Some((i, asc)) = self.sort {
                     self.sort = Some((i, !asc));
                 }
+                return Nav::None;
+            }
+            KeyCode::Tab if self.tab_count > 0 => {
+                self.active_tab = (self.active_tab + 1) % self.tab_count;
                 return Nav::None;
             }
             KeyCode::Char('r') if !action_key('r') => {
@@ -378,23 +452,107 @@ impl ViewScreen {
             }
             Widget::Tree { from } => {
                 let value = data::resolve_from(from, &self.snapshot, selected);
-                let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+                let mut lines = Vec::new();
+                tree_lines(&value, 0, &mut lines);
+                let visible = area.height.saturating_sub(2) as usize;
+                lines.truncate(visible.max(1));
                 frame.render_widget(
-                    Paragraph::new(text).block(Block::bordered().title(format!(" {from} "))),
+                    Paragraph::new(lines.join("\n"))
+                        .block(Block::bordered().title(format!(" {from} "))),
                     area,
                 );
             }
-            other => {
-                let kind = serde_json::to_value(other)
-                    .ok()
-                    .and_then(|v| v.get("type").and_then(|t| t.as_str().map(String::from)))
-                    .unwrap_or_else(|| "widget".into());
+            Widget::Status {
+                assert,
+                label,
+                warn_only,
+            } => {
+                let snapshot: Value = Value::Object(
+                    self.snapshot
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
+                );
+                let verdict = match consolier_expr::jq_eval(assert, &snapshot) {
+                    Ok(out) if matches!(out.first(), Some(v) if !v.is_null() && *v != Value::Bool(false)) => {
+                        consolier_core::Verdict::Ok
+                    }
+                    Ok(_) if *warn_only => consolier_core::Verdict::Warn,
+                    Ok(_) => consolier_core::Verdict::Fail,
+                    Err(_) => consolier_core::Verdict::Error,
+                };
+                let text = format!("{verdict}  {}", label.as_deref().unwrap_or(assert));
                 frame.render_widget(
-                    Paragraph::new(format!("{kind}: arrives in M2"))
-                        .style(ratatui::style::Style::default().fg(theme::MUTED))
+                    Paragraph::new(text)
+                        .style(theme::verdict_style(verdict))
+                        .centered()
                         .block(Block::bordered()),
                     area,
                 );
+            }
+            Widget::Sparkline { from, .. } => {
+                let series = self.history.get(from.as_str()).cloned().unwrap_or_default();
+                let scaled: Vec<u64> = series.iter().map(|v| (v * 100.0).max(0.0) as u64).collect();
+                let last = series.last().copied().unwrap_or(0.0);
+                frame.render_widget(
+                    ratatui::widgets::Sparkline::default()
+                        .data(&scaled)
+                        .style(ratatui::style::Style::default().fg(theme::accent()))
+                        .block(Block::bordered().title(format!(" {from} ({last:.2}) "))),
+                    area,
+                );
+            }
+            Widget::Chart { from, .. } => {
+                let series = self.history.get(from.as_str()).cloned().unwrap_or_default();
+                let points: Vec<(f64, f64)> = series
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| (i as f64, *v))
+                    .collect();
+                let (min, max) = series
+                    .iter()
+                    .fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+                let (min, max) = if series.is_empty() {
+                    (0.0, 1.0)
+                } else {
+                    (min, max)
+                };
+                let pad = ((max - min) * 0.1).max(0.1);
+                let last = series.last().copied().unwrap_or(0.0);
+                let dataset = ratatui::widgets::Dataset::default()
+                    .marker(ratatui::symbols::Marker::Braille)
+                    .graph_type(ratatui::widgets::GraphType::Line)
+                    .style(ratatui::style::Style::default().fg(theme::accent()))
+                    .data(&points);
+                let chart = ratatui::widgets::Chart::new(vec![dataset])
+                    .x_axis(
+                        ratatui::widgets::Axis::default()
+                            .bounds([0.0, points.len().max(2) as f64 - 1.0]),
+                    )
+                    .y_axis(
+                        ratatui::widgets::Axis::default()
+                            .bounds([min - pad, max + pad])
+                            .labels([format!("{:.1}", min - pad), format!("{:.1}", max + pad)]),
+                    )
+                    .block(Block::bordered().title(format!(" {from} ({last:.2}) ")));
+                frame.render_widget(chart, area);
+            }
+            Widget::Tabs { tabs } => {
+                self.tab_count = tabs.len();
+                let active = self.active_tab.min(tabs.len().saturating_sub(1));
+                let [bar, body] =
+                    Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
+                let titles: Vec<String> = tabs.iter().map(|t| t.name.clone()).collect();
+                frame.render_widget(
+                    ratatui::widgets::Tabs::new(titles)
+                        .select(active)
+                        .highlight_style(theme::title_style()),
+                    bar,
+                );
+                if let Some(tab) = tabs.get(active) {
+                    let layout = tab.layout.clone();
+                    self.render_node(&layout, frame, body, first_table);
+                }
             }
         }
     }

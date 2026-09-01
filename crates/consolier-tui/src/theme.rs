@@ -1,33 +1,83 @@
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 use consolier_core::Verdict;
 use ratatui::style::{Color, Modifier, Style};
 
-pub const ACCENT: Color = Color::Cyan;
-pub const MUTED: Color = Color::DarkGray;
+static OVERRIDES: OnceLock<HashMap<String, Color>> = OnceLock::new();
+
+/// Apply the deck's `theme.palette` token overrides. Call once, before drawing.
+pub fn set_theme(palette: &indexmap::IndexMap<String, String>) {
+    let map = palette
+        .iter()
+        .filter_map(|(k, v)| parse_color(v).map(|c| (k.clone(), c)))
+        .collect();
+    let _ = OVERRIDES.set(map);
+}
+
+fn overridden(token: &str) -> Option<Color> {
+    OVERRIDES.get().and_then(|m| m.get(token)).copied()
+}
+
+fn parse_color(s: &str) -> Option<Color> {
+    let s = s.trim();
+    if let Some(hex) = s.strip_prefix('#')
+        && hex.len() == 6
+        && let Ok(n) = u32::from_str_radix(hex, 16)
+    {
+        return Some(Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8));
+    }
+    if let Ok(i) = s.parse::<u8>() {
+        return Some(Color::Indexed(i));
+    }
+    match s.to_lowercase().as_str() {
+        "black" => Some(Color::Black),
+        "red" => Some(Color::Red),
+        "green" => Some(Color::Green),
+        "yellow" => Some(Color::Yellow),
+        "blue" => Some(Color::Blue),
+        "magenta" => Some(Color::Magenta),
+        "cyan" => Some(Color::Cyan),
+        "white" => Some(Color::White),
+        "gray" | "grey" | "darkgray" | "darkgrey" => Some(Color::DarkGray),
+        _ => None,
+    }
+}
+
+pub fn accent() -> Color {
+    overridden("accent").unwrap_or(Color::Cyan)
+}
+
+pub fn muted() -> Color {
+    overridden("muted").unwrap_or(Color::DarkGray)
+}
 
 pub fn verdict_style(v: Verdict) -> Style {
-    let color = match v {
-        Verdict::Ok => Color::Green,
-        Verdict::Warn => Color::Yellow,
-        Verdict::Fail | Verdict::Error => Color::Red,
-        Verdict::Skip => MUTED,
+    let (token, fallback) = match v {
+        Verdict::Ok => ("ok", Color::Green),
+        Verdict::Warn => ("warn", Color::Yellow),
+        Verdict::Fail | Verdict::Error => ("fail", Color::Red),
+        Verdict::Skip => ("skip", Color::DarkGray),
     };
-    Style::default().fg(color).add_modifier(Modifier::BOLD)
+    Style::default()
+        .fg(overridden(token).unwrap_or(fallback))
+        .add_modifier(Modifier::BOLD)
 }
 
 pub fn token_style(token: &str) -> Style {
-    let color = match token {
+    let fallback = match token {
         "ok" => Color::Green,
         "warn" => Color::Yellow,
         "fail" => Color::Red,
-        "muted" => MUTED,
-        "accent" => ACCENT,
+        "muted" => Color::DarkGray,
+        "accent" => Color::Cyan,
         _ => Color::Reset,
     };
-    Style::default().fg(color)
+    Style::default().fg(overridden(token).unwrap_or(fallback))
 }
 
 pub fn title_style() -> Style {
-    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+    Style::default().fg(accent()).add_modifier(Modifier::BOLD)
 }
 
 pub fn selected_style() -> Style {

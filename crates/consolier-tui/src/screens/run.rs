@@ -128,11 +128,11 @@ impl RunScreen {
                     ]),
                     None if self.current == Some(i) => Line::styled(
                         format!("  ⟳   {name}"),
-                        ratatui::style::Style::default().fg(theme::ACCENT),
+                        ratatui::style::Style::default().fg(theme::accent()),
                     ),
                     None => Line::styled(
                         format!("      {name}"),
-                        ratatui::style::Style::default().fg(theme::MUTED),
+                        ratatui::style::Style::default().fg(theme::muted()),
                     ),
                 };
                 ListItem::new(line)

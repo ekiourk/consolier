@@ -1,0 +1,155 @@
+use consolier_core::{RunEvent, SectionEvent, SectionReport, Verdict};
+use ratatui::Frame;
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::layout::{Constraint, Layout};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, List, ListItem, Paragraph};
+
+use crate::app::Nav;
+use crate::theme;
+
+pub struct SectionRunScreen {
+    section: String,
+    rows: Vec<(String, Option<Verdict>)>,
+    current: Option<usize>,
+    output: Vec<String>,
+    report: Option<SectionReport>,
+    exported: Option<String>,
+}
+
+impl SectionRunScreen {
+    pub fn new(section: String, procedures: Vec<String>) -> Self {
+        SectionRunScreen {
+            section,
+            rows: procedures.into_iter().map(|p| (p, None)).collect(),
+            current: None,
+            output: Vec::new(),
+            report: None,
+            exported: None,
+        }
+    }
+
+    pub fn on_event(&mut self, ev: SectionEvent) {
+        match ev {
+            SectionEvent::ProcedureStarted { index, .. } => self.current = Some(index),
+            SectionEvent::Run(RunEvent::Output { line }) => self.output.push(line),
+            SectionEvent::Run(_) => {}
+            SectionEvent::ProcedureFinished { index, verdict } => {
+                if let Some(row) = self.rows.get_mut(index) {
+                    row.1 = Some(verdict);
+                }
+            }
+        }
+    }
+
+    pub fn on_done(&mut self, report: SectionReport) {
+        self.report = Some(report);
+        self.current = None;
+    }
+
+    pub fn on_key(&mut self, key: KeyEvent) -> Nav {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => Nav::Back,
+            KeyCode::Char('e') => {
+                if let Some(report) = &self.report {
+                    self.exported = Some(export(report));
+                }
+                Nav::None
+            }
+            _ => Nav::None,
+        }
+    }
+
+    pub fn render(&mut self, frame: &mut Frame) {
+        let [main, bar] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
+        let [left, right] =
+            Layout::horizontal([Constraint::Percentage(38), Constraint::Fill(1)]).areas(main);
+
+        let items: Vec<ListItem> = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, (name, verdict))| {
+                let line = match verdict {
+                    Some(v) => Line::from(vec![
+                        Span::styled(format!("{v:5} "), theme::verdict_style(*v)),
+                        Span::raw(name.clone()),
+                    ]),
+                    None if self.current == Some(i) => Line::styled(
+                        format!("  ⟳   {name}"),
+                        ratatui::style::Style::default().fg(theme::accent()),
+                    ),
+                    None => Line::styled(
+                        format!("      {name}"),
+                        ratatui::style::Style::default().fg(theme::muted()),
+                    ),
+                };
+                ListItem::new(line)
+            })
+            .collect();
+        let title = match &self.report {
+            Some(r) => format!(
+                " run-all {} — {} ({:.2}s) ",
+                self.section,
+                r.verdict,
+                r.duration.as_secs_f64()
+            ),
+            None => format!(" run-all {} — running… ", self.section),
+        };
+        frame.render_widget(List::new(items).block(Block::bordered().title(title)), left);
+
+        let visible = right.height.saturating_sub(2) as usize;
+        let start = self.output.len().saturating_sub(visible);
+        frame.render_widget(
+            Paragraph::new(self.output[start..].join("\n"))
+                .block(Block::bordered().title(format!(" output ({} lines) ", self.output.len()))),
+            right,
+        );
+
+        let status = match (&self.report, &self.exported) {
+            (_, Some(path)) => format!("exported: {path}"),
+            (Some(_), None) => "e export markdown".into(),
+            (None, None) => "destructive procedures are skipped in run-all".into(),
+        };
+        super::hint_bar(
+            frame,
+            bar,
+            &format!(
+                " esc {}   {status}",
+                if self.report.is_none() {
+                    "cancel"
+                } else {
+                    "back"
+                }
+            ),
+        );
+    }
+}
+
+fn export(report: &SectionReport) -> String {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".local/state"))
+        });
+    let Some(base) = base else {
+        return "no HOME".into();
+    };
+    let dir = base.join("consolier/reports");
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return e.to_string();
+    }
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = dir.join(format!(
+        "{ts}-{}.md",
+        report.section.replace([' ', '/'], "_")
+    ));
+    match std::fs::write(&path, consolier_core::section_to_markdown(report)) {
+        Ok(()) => path.display().to_string(),
+        Err(e) => e.to_string(),
+    }
+}

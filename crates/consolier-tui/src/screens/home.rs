@@ -16,12 +16,23 @@ enum Entry {
     View {
         name: String,
         doc: Option<String>,
+        section: String,
     },
     Procedure {
         name: String,
         doc: Option<String>,
         destructive: bool,
+        section: String,
     },
+}
+
+impl Entry {
+    fn section(&self) -> &str {
+        match self {
+            Entry::Section { name } => name,
+            Entry::View { section, .. } | Entry::Procedure { section, .. } => section,
+        }
+    }
 }
 
 pub struct HomeScreen {
@@ -42,6 +53,7 @@ impl HomeScreen {
                 entries.push(Entry::View {
                     name: v.name.clone(),
                     doc: v.doc.clone(),
+                    section: s.section.clone(),
                 });
             }
             for p in &s.procedures {
@@ -49,6 +61,7 @@ impl HomeScreen {
                     name: p.name.clone(),
                     doc: p.doc.clone(),
                     destructive: p.destructive,
+                    section: s.section.clone(),
                 });
             }
         }
@@ -74,13 +87,7 @@ impl HomeScreen {
         if len == 0 {
             return;
         }
-        let mut i = self.state.selected().unwrap_or(0) as i64;
-        loop {
-            i = (i + delta).rem_euclid(len);
-            if !matches!(self.entries[i as usize], Entry::Section { .. }) {
-                break;
-            }
-        }
+        let i = (self.state.selected().unwrap_or(0) as i64 + delta).rem_euclid(len);
         self.state.select(Some(i as usize));
     }
 
@@ -103,6 +110,11 @@ impl HomeScreen {
                 },
                 _ => Nav::None,
             },
+            KeyCode::Char('a') => match self.selected() {
+                Some(e) => Nav::RunSection(e.section().to_string()),
+                None => Nav::None,
+            },
+            KeyCode::Char('/') | KeyCode::Char('p') => Nav::OpenPalette,
             _ => Nav::None,
         }
     }
@@ -135,13 +147,14 @@ impl HomeScreen {
         frame.render_stateful_widget(list, left, &mut self.state);
 
         let doc = match self.selected() {
-            Some(Entry::View { name, doc }) => {
+            Some(Entry::View { name, doc, .. }) => {
                 format!("view: {name}\n\n{}", doc.as_deref().unwrap_or(""))
             }
             Some(Entry::Procedure {
                 name,
                 doc,
                 destructive,
+                ..
             }) => format!(
                 "procedure: {name}{}\n\n{}",
                 if *destructive { "  (destructive)" } else { "" },
@@ -155,6 +168,10 @@ impl HomeScreen {
                 .block(Block::bordered()),
             right,
         );
-        super::hint_bar(frame, bar, " ↑↓/jk move   enter open   q quit");
+        super::hint_bar(
+            frame,
+            bar,
+            " ↑↓/jk move   enter open   a run-all section   / palette   q quit",
+        );
     }
 }

@@ -11,7 +11,12 @@ views:
       direction: vertical
       children:
         - size: "3"
-          widget: {type: text, from: load}
+          direction: horizontal
+          children:
+            - widget: {type: text, from: load}
+            - widget: {type: status, assert: '.load.stdout | split(" ") | .[0] | tonumber < 8', label: load sane, warn_only: true}
+        - size: "6"
+          widget: {type: sparkline, from: 'load | .stdout | split(" ") | .[0] | tonumber', history: 120}
         - size: "5"
           widget: {type: text, from: mem}
         - widget: {type: log, from: top}

@@ -1,7 +1,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use consolier_core::{Redactor, Registry, Report, RunEvent, RunOptions};
+use consolier_core::{
+    Redactor, Registry, Report, RunEvent, RunOptions, SectionEvent, SectionOptions, SectionReport,
+};
 use consolier_spec::{Deck, Procedure, Refresh, View};
 use indexmap::IndexMap;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -11,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use crate::screens::form::FormScreen;
 use crate::screens::home::HomeScreen;
 use crate::screens::run::RunScreen;
+use crate::screens::section_run::SectionRunScreen;
 use crate::screens::view::ViewScreen;
 
 /// Anything arriving from outside the render loop.
@@ -21,6 +24,8 @@ pub enum AppEvent {
     },
     Run(RunEvent),
     RunDone(Box<Report>),
+    Section(SectionEvent),
+    SectionDone(Box<SectionReport>),
 }
 
 pub enum Screen {
@@ -28,6 +33,68 @@ pub enum Screen {
     View(Box<ViewScreen>),
     Form(FormScreen),
     Run(RunScreen),
+    SectionRun(SectionRunScreen),
+}
+
+/// Fuzzy jump-anywhere overlay (ctrl+p or `/` on home).
+pub struct Palette {
+    pub input: String,
+    pub selected: usize,
+}
+
+#[derive(Clone)]
+pub enum PaletteItem {
+    View {
+        name: String,
+        section: String,
+    },
+    Procedure {
+        name: String,
+        section: String,
+        destructive: bool,
+    },
+}
+
+impl Palette {
+    pub fn matches(&self, deck: &Deck) -> Vec<PaletteItem> {
+        let needle = self.input.to_lowercase();
+        let mut out = Vec::new();
+        for ls in &deck.sections {
+            let section = ls.section.section.clone();
+            for v in &ls.section.views {
+                out.push(PaletteItem::View {
+                    name: v.name.clone(),
+                    section: section.clone(),
+                });
+            }
+            for p in &ls.section.procedures {
+                out.push(PaletteItem::Procedure {
+                    name: p.name.clone(),
+                    section: section.clone(),
+                    destructive: p.destructive,
+                });
+            }
+        }
+        if needle.is_empty() {
+            return out;
+        }
+        out.retain(|i| {
+            let (PaletteItem::View { name, section }
+            | PaletteItem::Procedure { name, section, .. }) = i;
+            let hay = format!("{section}/{name}").to_lowercase();
+            // Every input char must appear in order (cheap fuzzy).
+            let mut chars = needle.chars().filter(|c| !c.is_whitespace());
+            let mut pos = 0;
+            chars.all(|c| match hay[pos..].find(c) {
+                Some(i) => {
+                    pos += i + 1;
+                    true
+                }
+                None => false,
+            })
+        });
+        out
+    }
 }
 
 /// A modal confirm for destructive runs.
@@ -44,6 +111,7 @@ pub struct App {
     pub redact: Redactor,
     pub screens: Vec<Screen>,
     pub confirm: Option<Confirm>,
+    pub palette: Option<Palette>,
     pub events_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
     pub cancel_run: Option<CancellationToken>,
     pub quit: bool,
@@ -130,6 +198,55 @@ impl App {
         });
     }
 
+    pub fn request_run_section(&mut self, section: String) {
+        let procedures: Vec<String> = self
+            .deck
+            .sections
+            .iter()
+            .filter(|ls| ls.section.section == section)
+            .flat_map(|ls| ls.section.procedures.iter().map(|p| p.name.clone()))
+            .collect();
+        if procedures.is_empty() {
+            return;
+        }
+        let cancel = CancellationToken::new();
+        self.cancel_run = Some(cancel.clone());
+        self.screens.push(Screen::SectionRun(SectionRunScreen::new(
+            section.clone(),
+            procedures,
+        )));
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app_tx = self.events_tx.clone();
+        tokio::spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                let _ = app_tx.send(AppEvent::Section(ev));
+            }
+        });
+
+        let deck = self.deck.clone();
+        let profile = self.profile.clone();
+        let registry = self.registry.clone();
+        let redact = self.redact.clone();
+        let app_tx = self.events_tx.clone();
+        tokio::spawn(async move {
+            let report = consolier_core::run_section(
+                &registry,
+                &deck,
+                &section,
+                SectionOptions {
+                    profile: (*profile).clone(),
+                    include_destructive: false,
+                    events: Some(tx),
+                    cancel,
+                    redact,
+                },
+            )
+            .await;
+            let _ = app_tx.send(AppEvent::SectionDone(Box::new(report)));
+        });
+    }
+
     pub fn request_snapshot(&self, view: &View) {
         let view = view.clone();
         let deck = self.deck.clone();
@@ -165,8 +282,20 @@ impl App {
             }
             AppEvent::RunDone(report) => {
                 self.cancel_run = None;
+                let _ = consolier_core::save_history(&report);
                 if let Some(Screen::Run(rs)) = self.screens.last_mut() {
                     rs.on_done(*report);
+                }
+            }
+            AppEvent::Section(ev) => {
+                if let Some(Screen::SectionRun(s)) = self.screens.last_mut() {
+                    s.on_event(ev);
+                }
+            }
+            AppEvent::SectionDone(report) => {
+                self.cancel_run = None;
+                if let Some(Screen::SectionRun(s)) = self.screens.last_mut() {
+                    s.on_done(*report);
                 }
             }
         }
@@ -182,6 +311,45 @@ impl App {
                 cancel.cancel();
             }
             self.quit = true;
+            return;
+        }
+        // Palette eats keys while open.
+        if let Some(palette) = &mut self.palette {
+            match key.code {
+                KeyCode::Esc => self.palette = None,
+                KeyCode::Backspace => {
+                    palette.input.pop();
+                    palette.selected = 0;
+                }
+                KeyCode::Down => palette.selected += 1,
+                KeyCode::Up => palette.selected = palette.selected.saturating_sub(1),
+                KeyCode::Enter => {
+                    let items = palette.matches(&self.deck);
+                    let choice = items
+                        .get(palette.selected.min(items.len().saturating_sub(1)))
+                        .cloned();
+                    self.palette = None;
+                    match choice {
+                        Some(PaletteItem::View { name, .. }) => self.open_view(&name),
+                        Some(PaletteItem::Procedure { name, .. }) => {
+                            self.open_form(&name, &Default::default())
+                        }
+                        None => {}
+                    }
+                }
+                KeyCode::Char(c) => {
+                    palette.input.push(c);
+                    palette.selected = 0;
+                }
+                _ => {}
+            }
+            return;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
+            self.palette = Some(Palette {
+                input: String::new(),
+                selected: 0,
+            });
             return;
         }
         if let Some(confirm) = self.confirm.take() {
@@ -200,6 +368,7 @@ impl App {
             Some(Screen::View(s)) => s.on_key(key),
             Some(Screen::Form(s)) => s.on_key(key),
             Some(Screen::Run(s)) => s.on_key(key),
+            Some(Screen::SectionRun(s)) => s.on_key(key),
             None => Nav::Quit,
         };
         self.apply(nav);
@@ -211,13 +380,22 @@ impl App {
             Nav::Quit => self.quit = true,
             Nav::Back => {
                 let mut pop_form_too = false;
-                if let Some(Screen::Run(rs)) = self.screens.last() {
-                    if let Some(cancel) = &self.cancel_run {
-                        cancel.cancel();
-                        self.cancel_run = None;
+                match self.screens.last() {
+                    Some(Screen::Run(rs)) => {
+                        if let Some(cancel) = &self.cancel_run {
+                            cancel.cancel();
+                            self.cancel_run = None;
+                        }
+                        // A finished run returns past its form, not into it.
+                        pop_form_too = rs.finished();
                     }
-                    // A finished run returns past its form, not into it.
-                    pop_form_too = rs.finished();
+                    Some(Screen::SectionRun(_)) => {
+                        if let Some(cancel) = &self.cancel_run {
+                            cancel.cancel();
+                            self.cancel_run = None;
+                        }
+                    }
+                    _ => {}
                 }
                 self.screens.pop();
                 if pop_form_too && matches!(self.screens.last(), Some(Screen::Form(_))) {
@@ -230,6 +408,13 @@ impl App {
             Nav::OpenView(name) => self.open_view(&name),
             Nav::OpenForm { procedure, prefill } => self.open_form(&procedure, &prefill),
             Nav::Run { procedure, params } => self.request_run(procedure, params, false),
+            Nav::RunSection(section) => self.request_run_section(section),
+            Nav::OpenPalette => {
+                self.palette = Some(Palette {
+                    input: String::new(),
+                    selected: 0,
+                });
+            }
             Nav::Refresh => {
                 if let Some(Screen::View(vs)) = self.screens.last() {
                     self.request_snapshot(&vs.view.clone());
@@ -264,6 +449,8 @@ pub enum Nav {
         procedure: String,
         params: Value,
     },
+    RunSection(String),
+    OpenPalette,
     Refresh,
 }
 
@@ -274,6 +461,9 @@ pub async fn run_tui(
     redact: Redactor,
 ) -> anyhow::Result<()> {
     let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel::<AppEvent>();
+    if let Some(theme) = &deck.meta.theme {
+        crate::theme::set_theme(&theme.palette);
+    }
     let mut app = App {
         deck: Arc::new(deck),
         profile: Arc::new(profile),
@@ -281,6 +471,7 @@ pub async fn run_tui(
         redact,
         screens: Vec::new(),
         confirm: None,
+        palette: None,
         events_tx,
         cancel_run: None,
         quit: false,
