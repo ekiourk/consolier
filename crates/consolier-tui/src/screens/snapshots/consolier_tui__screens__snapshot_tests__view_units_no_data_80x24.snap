@@ -1,0 +1,28 @@
+---
+source: crates/consolier-tui/src/screens/snapshot_tests.rs
+expression: "render(80, 24, |f| screen.render(f))"
+---
+┌ units ───────────────────────────────────────┐┌ units ───────────────────────┐
+│⚠ exec "systemctl": No such file or directory ││⚠ exec "systemctl": No such   │
+│(os error 2)                                  ││file or directory (os error 2)│
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              │└──────────────────────────────┘
+│                                              │┌ journal (1 lines) ───────────┐
+│                                              ││plain text, no JSON here      │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+│                                              ││                              │
+└──────────────────────────────────────────────┘└──────────────────────────────┘
+ esc back   jk move   r refresh   r restart-unit

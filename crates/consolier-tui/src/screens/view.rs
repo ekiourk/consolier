@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use consolier_spec::{Direction as SpecDir, LayoutNode, View, Widget};
+use consolier_spec::{Direction as SpecDir, LayoutNode, View, Widget, widget_from_exprs};
 use indexmap::IndexMap;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -307,6 +307,23 @@ impl ViewScreen {
         // `$selected` binds the ORIGINAL source-array index of the focused
         // table's selection — display order changes under filter/sort.
         let selected = self.selected_original;
+        // A failed source is the widget's story: show ITS error, not the
+        // fallout (empty tables, null-shaped jq results).
+        if let Some(expr) = widget_from_exprs(widget).first() {
+            let source = expr.split('|').next().unwrap_or("").trim();
+            if let Some(base) = self.snapshot.get(source)
+                && let Some(err) = data::source_error(base)
+            {
+                frame.render_widget(
+                    Paragraph::new(format!("⚠ {err}"))
+                        .style(theme::token_style("warn"))
+                        .wrap(Wrap { trim: false })
+                        .block(Block::bordered().title(format!(" {source} "))),
+                    area,
+                );
+                return;
+            }
+        }
         match widget {
             Widget::Table {
                 from,

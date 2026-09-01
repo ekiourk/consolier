@@ -173,6 +173,30 @@ fn view_screen_filtered() {
 }
 
 #[test]
+fn view_degrades_gracefully_without_data() {
+    let deck = deck();
+    let mut screen = ViewScreen::new(find_view(&deck, "Units"));
+    let mut data = IndexMap::new();
+    // The units call failed outright (say, no systemd on this host)…
+    data.insert(
+        "units".to_string(),
+        json!({"success": false, "error": "exec \"systemctl\": No such file or directory (os error 2)"}),
+    );
+    // …and the journal call succeeded but its stdout was not JSON.
+    data.insert(
+        "journal".to_string(),
+        json!({"success": true, "stdout": "plain text, no JSON here", "json": null}),
+    );
+    screen.set_snapshot(data);
+    // The table and keyvalue panes must show the source's error; the log pane
+    // shows its plain stdout; nothing shows a raw jq error.
+    insta::assert_snapshot!(
+        "view_units_no_data_80x24",
+        render(80, 24, |f| screen.render(f))
+    );
+}
+
+#[test]
 fn form_screen() {
     let deck = deck();
     let mut prefill = IndexMap::new();

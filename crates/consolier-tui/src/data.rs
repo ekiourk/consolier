@@ -16,7 +16,10 @@ pub fn resolve_from(from: &str, snapshot: &IndexMap<String, Value>, selected: us
     match tail {
         None => base.clone(),
         Some(tail) => {
-            let program = format!("{selected} as $selected | ({tail})");
+            // `?` swallows runtime errors: absent/null-shaped data renders as
+            // empty. (A FAILED source never reaches jq — the view shows its
+            // error panel instead; compile errors are caught by `validate`.)
+            let program = format!("{selected} as $selected | (({tail}))?");
             match consolier_expr::jq_eval(&program, base) {
                 Ok(mut out) if out.len() == 1 => out.remove(0),
                 Ok(out) if out.is_empty() => Value::Null,
@@ -118,5 +121,20 @@ pub fn as_number(value: &Value) -> Option<f64> {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => s.trim().trim_end_matches('%').parse().ok(),
         _ => None,
+    }
+}
+
+/// The error of a failed source result, if it is one.
+pub fn source_error(value: &Value) -> Option<String> {
+    if value.get("success") == Some(&Value::Bool(false)) {
+        Some(
+            value
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("source call failed")
+                .to_string(),
+        )
+    } else {
+        None
     }
 }
