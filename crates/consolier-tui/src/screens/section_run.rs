@@ -13,6 +13,7 @@ pub struct SectionRunScreen {
     rows: Vec<(String, Option<Verdict>)>,
     current: Option<usize>,
     output: Vec<String>,
+    scroll: Option<usize>,
     report: Option<SectionReport>,
     exported: Option<String>,
 }
@@ -24,6 +25,7 @@ impl SectionRunScreen {
             rows: procedures.into_iter().map(|p| (p, None)).collect(),
             current: None,
             output: Vec::new(),
+            scroll: None,
             report: None,
             exported: None,
         }
@@ -50,6 +52,20 @@ impl SectionRunScreen {
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => Nav::Back,
+            KeyCode::Up | KeyCode::Char('k') => {
+                let cur = self.scroll.unwrap_or(self.output.len());
+                self.scroll = Some(cur.saturating_sub(1));
+                Nav::None
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                let next = self.scroll.unwrap_or(self.output.len()) + 1;
+                self.scroll = (next < self.output.len()).then_some(next);
+                Nav::None
+            }
+            KeyCode::End | KeyCode::Char('G') => {
+                self.scroll = None;
+                Nav::None
+            }
             KeyCode::Char('e') => {
                 if let Some(report) = &self.report {
                     self.exported = Some(export(report));
@@ -100,9 +116,12 @@ impl SectionRunScreen {
         frame.render_widget(List::new(items).block(Block::bordered().title(title)), left);
 
         let visible = right.height.saturating_sub(2) as usize;
-        let start = self.output.len().saturating_sub(visible);
+        let (start, end) = super::run::scroll_window(self.scroll, self.output.len(), visible);
+        if let Some(s) = self.scroll.as_mut() {
+            *s = end;
+        }
         frame.render_widget(
-            Paragraph::new(self.output[start..].join("\n"))
+            Paragraph::new(self.output[start..end].join("\n"))
                 .block(Block::bordered().title(format!(" output ({} lines) ", self.output.len()))),
             right,
         );

@@ -10,6 +10,15 @@ use serde_json::Value;
 use crate::app::Nav;
 use crate::theme;
 
+/// The visible window of a scrollback: `scroll` is the index one past the
+/// last visible line (`None` = follow the tail). The window never shrinks:
+/// scrolling up stops once the top is visible.
+pub fn scroll_window(scroll: Option<usize>, len: usize, visible: usize) -> (usize, usize) {
+    let floor = visible.min(len);
+    let end = scroll.unwrap_or(len).clamp(floor, len);
+    (end.saturating_sub(visible), end)
+}
+
 struct StepRow {
     id: Option<String>,
     verdict: Option<Verdict>,
@@ -151,17 +160,15 @@ impl RunScreen {
         frame.render_widget(List::new(items).block(Block::bordered().title(title)), left);
 
         let visible = right.height.saturating_sub(2) as usize;
-        let end = self
-            .scroll
-            .unwrap_or(self.output.len())
-            .min(self.output.len());
-        let start = end.saturating_sub(visible);
+        let (start, end) = scroll_window(self.scroll, self.output.len(), visible);
+        // Keep the stored position inside the same bounds so repeated key
+        // presses beyond the top do not accumulate.
+        if let Some(s) = self.scroll.as_mut() {
+            *s = end;
+        }
         let text = self.output[start..end].join("\n");
-        let following = if self.scroll.is_none() {
-            ""
-        } else {
-            " (scrolled)"
-        };
+        let at_tail = self.scroll.is_none_or(|s| s >= self.output.len());
+        let following = if at_tail { "" } else { " (scrolled)" };
         frame.render_widget(
             Paragraph::new(text).block(
                 Block::bordered()
@@ -188,5 +195,29 @@ impl RunScreen {
                 }
             ),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scroll_window;
+
+    #[test]
+    fn window_never_shrinks_when_scrolling_past_the_top() {
+        // 100 lines, 10 visible: fully scrolled up shows exactly [0, 10).
+        assert_eq!(scroll_window(Some(0), 100, 10), (0, 10));
+        assert_eq!(scroll_window(Some(5), 100, 10), (0, 10));
+        assert_eq!(scroll_window(Some(10), 100, 10), (0, 10));
+        assert_eq!(scroll_window(Some(11), 100, 10), (1, 11));
+    }
+
+    #[test]
+    fn follow_and_short_output() {
+        assert_eq!(scroll_window(None, 100, 10), (90, 100));
+        // Fewer lines than the pane: always everything.
+        assert_eq!(scroll_window(None, 3, 10), (0, 3));
+        assert_eq!(scroll_window(Some(0), 3, 10), (0, 3));
+        assert_eq!(scroll_window(Some(999), 3, 10), (0, 3));
+        assert_eq!(scroll_window(None, 0, 10), (0, 0));
     }
 }
