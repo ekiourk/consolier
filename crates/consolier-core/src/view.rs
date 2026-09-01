@@ -62,10 +62,69 @@ async fn run_source(
         emit: None,
         connections: deck.meta.connections.clone(),
     };
-    match connector.execute(payload, &call_ctx).await {
+    let result = match connector.execute(payload, &call_ctx).await {
         Ok(v) => v,
-        Err(e) => json!({"success": false, "error": e.to_string()}),
+        Err(e) => return json!({"success": false, "error": e.to_string()}),
+    };
+    let ok = result
+        .get("success")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    match (&call.transform, ok) {
+        (Some(t), true) => match consolier_expr::jq_eval(t, &result) {
+            Ok(mut out) if out.len() == 1 => out.remove(0),
+            Ok(out) => Value::Array(out),
+            Err(e) => json!({"success": false, "error": format!("transform error: {e}")}),
+        },
+        _ => result,
     }
+}
+
+/// Run a param's `choices_from` call and shape the result into option strings.
+/// With a `transform`, its output stream IS the options; without one, a JSON
+/// array result (or `.json` array, or stdout lines) is used.
+pub async fn fetch_choices(
+    registry: &Registry,
+    deck: &Deck,
+    call: &consolier_spec::Call,
+    profile: &Value,
+) -> Result<Vec<String>, String> {
+    let ctx = json!({
+        "profile": profile,
+        "env": std::env::vars().map(|(k, v)| (k, Value::String(v)))
+            .collect::<serde_json::Map<String, Value>>(),
+    });
+    let value = run_source(registry, deck, call, &ctx).await;
+    if value.get("success").and_then(Value::as_bool) == Some(false) {
+        return Err(value
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("choices call failed")
+            .to_string());
+    }
+    let items: Vec<Value> = match &value {
+        Value::Array(items) => items.clone(),
+        Value::Object(map) => match map.get("json") {
+            Some(Value::Array(items)) => items.clone(),
+            _ => match map.get("stdout").and_then(Value::as_str) {
+                Some(stdout) => stdout
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(|l| Value::String(l.to_string()))
+                    .collect(),
+                None => return Err("choices result is not a list (add a `transform`)".into()),
+            },
+        },
+        other => vec![other.clone()],
+    };
+    Ok(items
+        .into_iter()
+        .map(|v| match v {
+            Value::String(s) => s,
+            other => other.to_string(),
+        })
+        .collect())
 }
 
 fn render(value: &mut Value, ctx: &Value) -> Result<(), String> {
@@ -79,5 +138,59 @@ fn render(value: &mut Value, ctx: &Value) -> Result<(), String> {
         Value::Array(items) => items.iter_mut().try_for_each(|i| render(i, ctx)),
         Value::Object(map) => map.values_mut().try_for_each(|v| render(v, ctx)),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fetch_choices;
+    use crate::connector::{CallCtx, Connector, ConnectorError, Registry};
+    use serde_json::{Value, json};
+
+    struct FakeExec;
+    #[async_trait::async_trait]
+    impl Connector for FakeExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _p: Value, _c: &CallCtx) -> Result<Value, ConnectorError> {
+            Ok(json!({"success": true,
+                "json": [{"unit": "sshd.service"}, {"unit": "cron.service"}],
+                "stdout": "raw line\n"}))
+        }
+    }
+
+    fn deck() -> consolier_spec::Deck {
+        consolier_spec::Deck {
+            root: "/dev/null".into(),
+            meta: serde_json::from_value(json!({"name": "t"})).unwrap(),
+            sections: vec![],
+        }
+    }
+
+    #[tokio::test]
+    async fn transform_output_becomes_the_options() {
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(FakeExec));
+        let call: consolier_spec::Call =
+            serde_json::from_value(json!({"exec": {"cmd": ["x"]}, "transform": ".json[].unit"}))
+                .unwrap();
+        let out = fetch_choices(&registry, &deck(), &call, &json!({}))
+            .await
+            .unwrap();
+        assert_eq!(out, vec!["sshd.service", "cron.service"]);
+    }
+
+    #[tokio::test]
+    async fn without_transform_json_array_then_stdout_lines() {
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(FakeExec));
+        let call: consolier_spec::Call =
+            serde_json::from_value(json!({"exec": {"cmd": ["x"]}})).unwrap();
+        let out = fetch_choices(&registry, &deck(), &call, &json!({}))
+            .await
+            .unwrap();
+        // .json is an array of objects: stringified as JSON.
+        assert_eq!(out[0], "{\"unit\":\"sshd.service\"}");
     }
 }

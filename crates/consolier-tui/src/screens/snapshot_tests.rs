@@ -17,6 +17,7 @@ use super::home::HomeScreen;
 use super::run::RunScreen;
 use super::section_run::SectionRunScreen;
 use super::view::ViewScreen;
+use crate::app::Nav;
 
 fn render(width: u16, height: u16, draw: impl FnOnce(&mut ratatui::Frame)) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
@@ -342,6 +343,64 @@ fn spec_easter_egg_via_konami() {
         render(80, 24, |f| super::render(&mut app, f))
     );
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn form_live_choices_lifecycle() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    // A procedure whose param fetches its options live.
+    let section: Section = serde_yaml_ng::from_str(
+        r#"
+section: S
+procedures:
+  - name: pick
+    params:
+      - name: unit
+        type: choice
+        required: true
+        choices_from:
+          exec: {cmd: ["true"]}
+          transform: ".json[].unit"
+    steps:
+      - {id: s, exec: {cmd: ["true"]}}
+"#,
+    )
+    .unwrap();
+    let procedure = section.procedures[0].clone();
+    let mut screen = FormScreen::new(procedure, &IndexMap::new());
+    insta::assert_snapshot!(
+        "form_choices_loading_80x24",
+        render(80, 24, |f| screen.render(f))
+    );
+
+    // While loading, enter refuses (required, empty), typing still works.
+    assert!(matches!(
+        screen.on_key(KeyEvent::from(KeyCode::Enter)),
+        Nav::None
+    ));
+
+    screen.set_choices(
+        "unit",
+        Ok(vec!["sshd.service".into(), "cron.service".into()]),
+    );
+    // Empty field adopted the first option; cycling moves through the list.
+    insta::assert_snapshot!(
+        "form_choices_ready_80x24",
+        render(80, 24, |f| screen.render(f))
+    );
+    let _ = screen.on_key(KeyEvent::from(KeyCode::Right));
+    match screen.on_key(KeyEvent::from(KeyCode::Enter)) {
+        Nav::Run { params, .. } => assert_eq!(params["unit"], "cron.service"),
+        _ => panic!("expected the form to submit"),
+    }
+
+    // A failed fetch degrades to free text.
+    let mut screen = FormScreen::new(section.procedures[0].clone(), &IndexMap::new());
+    screen.set_choices("unit", Err("boom".into()));
+    insta::assert_snapshot!(
+        "form_choices_failed_80x24",
+        render(80, 24, |f| screen.render(f))
+    );
 }
 
 #[tokio::test]

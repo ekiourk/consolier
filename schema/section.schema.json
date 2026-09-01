@@ -159,6 +159,14 @@
             }
           ],
           "default": null
+        },
+        "transform": {
+          "description": "jq applied to the (successful) result.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
         }
       },
       "additionalProperties": false

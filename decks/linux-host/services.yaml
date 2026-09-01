@@ -33,7 +33,12 @@ procedures:
     destructive: true
     timeout: 60s
     params:
-      - {name: unit, type: string, required: true, pattern: '^[\w.@-]+$'}
+      - name: unit
+        type: choice
+        required: true
+        choices_from:
+          exec: {cmd: ["systemctl", "list-units", "--output=json", "--all"]}
+          transform: ".json[].unit"
     steps:
       - id: restart
         exec: {cmd: ["systemctl", "restart", "{{ params.unit }}"], sudo: true}
@@ -49,13 +54,23 @@ procedures:
     doc: Stop a systemd unit.
     destructive: true
     params:
-      - {name: unit, type: string, required: true, pattern: '^[\w.@-]+$'}
+      - name: unit
+        type: choice
+        required: true
+        choices_from:
+          exec: {cmd: ["systemctl", "list-units", "--output=json", "--all"]}
+          transform: ".json[].unit"
     steps:
       - exec: {cmd: ["systemctl", "stop", "{{ params.unit }}"], sudo: true}
   - name: unit-logs
     doc: Recent journal entries for one unit.
     params:
-      - {name: unit, type: string, required: true}
+      - name: unit
+        type: string
+        required: true
+        choices_from:
+          exec: {cmd: ["systemctl", "list-units", "--output=json", "--all"]}
+          transform: ".json[].unit"
     steps:
       - id: logs
         exec: {cmd: ["journalctl", "-u", "{{ params.unit }}", "-n", "200", "--no-pager"]}

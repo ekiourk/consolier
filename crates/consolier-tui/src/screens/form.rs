@@ -10,8 +10,18 @@ use serde_json::Value;
 use crate::app::Nav;
 use crate::theme;
 
+/// Live options for a `choices_from` param.
+enum ChoiceLoad {
+    /// No `choices_from` declared; `spec.choices` (possibly empty) applies.
+    Static,
+    Loading,
+    Ready(Vec<String>),
+    Failed(String),
+}
+
 struct Field {
     spec: consolier_spec::Param,
+    choices: ChoiceLoad,
     /// Everything edits as text; coerced on submit.
     text: String,
     error: Option<String>,
@@ -23,6 +33,13 @@ impl Field {
     }
     fn kind(&self) -> ParamType {
         self.spec.kind
+    }
+    /// The list that cycling and validation use right now.
+    fn effective_choices(&self) -> &[String] {
+        match &self.choices {
+            ChoiceLoad::Ready(list) => list,
+            _ => &self.spec.choices,
+        }
     }
 }
 
@@ -45,6 +62,11 @@ impl FormScreen {
                     .or_else(|| p.default.as_ref().map(default_text))
                     .unwrap_or_default();
                 Field {
+                    choices: if p.choices_from.is_some() {
+                        ChoiceLoad::Loading
+                    } else {
+                        ChoiceLoad::Static
+                    },
                     spec: p.clone(),
                     text,
                     error: None,
@@ -63,6 +85,26 @@ impl FormScreen {
 
     fn selected(&self) -> usize {
         self.state.selected().unwrap_or(0)
+    }
+
+    pub fn procedure_name(&self) -> &str {
+        &self.procedure.name
+    }
+
+    pub fn set_choices(&mut self, param: &str, outcome: Result<Vec<String>, String>) {
+        if let Some(f) = self.fields.iter_mut().find(|f| f.spec.name == param) {
+            f.choices = match outcome {
+                Ok(list) => ChoiceLoad::Ready(list),
+                Err(e) => ChoiceLoad::Failed(e),
+            };
+            // An empty text field adopts the first option so enter just works.
+            if f.text.is_empty()
+                && let ChoiceLoad::Ready(list) = &f.choices
+                && let Some(first) = list.first()
+            {
+                f.text = first.clone();
+            }
+        }
     }
 
     fn submit(&mut self) -> Option<Value> {
@@ -111,8 +153,8 @@ impl FormScreen {
                 if let Some(f) = self.fields.get_mut(i) {
                     match f.kind() {
                         ParamType::Bool => f.text = toggle_bool(&f.text),
-                        ParamType::Choice if !f.spec.choices.is_empty() => {
-                            let choices = &f.spec.choices;
+                        _ if !f.effective_choices().is_empty() => {
+                            let choices = f.effective_choices();
                             let cur = choices.iter().position(|c| *c == f.text).unwrap_or(0);
                             let next = if key.code == KeyCode::Right {
                                 (cur + 1) % choices.len()
@@ -163,11 +205,19 @@ impl FormScreen {
             .enumerate()
             .map(|(i, f)| {
                 let label = format!("{}{}", f.name(), if f.spec.required { " *" } else { "" });
-                let hint = match f.kind() {
-                    ParamType::Bool => " (←/→ toggles)",
-                    ParamType::Choice => " (←/→ cycles)",
-                    ParamType::Multichoice => " (comma-separated)",
-                    _ => "",
+                let hint = match (&f.choices, f.kind()) {
+                    (_, ParamType::Bool) => " (←/→ toggles)".to_string(),
+                    (ChoiceLoad::Loading, _) => " (choices: loading…)".to_string(),
+                    (ChoiceLoad::Failed(e), _) => {
+                        let short: String = e.chars().take(40).collect();
+                        format!(" (choices unavailable: {short} — type freely)")
+                    }
+                    (ChoiceLoad::Ready(list), _) => format!(" (←/→ {} options)", list.len()),
+                    (ChoiceLoad::Static, ParamType::Choice) => " (←/→ cycles)".to_string(),
+                    (ChoiceLoad::Static, ParamType::Multichoice) => {
+                        " (comma-separated)".to_string()
+                    }
+                    _ => String::new(),
                 };
                 // A visible cursor on the focused field: the form edits by
                 // simply typing, and the screen must say so.
@@ -287,10 +337,11 @@ fn coerce(f: &Field) -> Result<Value, String> {
             .map(Value::from)
             .map_err(|e| e.to_string()),
         ParamType::Choice => {
-            if f.spec.choices.is_empty() || f.spec.choices.iter().any(|c| c == raw) {
+            let choices = f.effective_choices();
+            if choices.is_empty() || choices.iter().any(|c| c == raw) {
                 Ok(Value::String(raw.into()))
             } else {
-                Err(format!("must be one of {:?}", f.spec.choices))
+                Err(format!("not one of the {} known options", choices.len()))
             }
         }
         ParamType::Multichoice => {
@@ -299,9 +350,10 @@ fn coerce(f: &Field) -> Result<Value, String> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .collect();
+            let choices = f.effective_choices();
             for i in &items {
-                if !f.spec.choices.is_empty() && !f.spec.choices.iter().any(|c| c == i) {
-                    return Err(format!("{i:?} is not one of {:?}", f.spec.choices));
+                if !choices.is_empty() && !choices.iter().any(|c| c == i) {
+                    return Err(format!("{i:?} is not a known option"));
                 }
                 f.spec.check_pattern(i)?;
             }

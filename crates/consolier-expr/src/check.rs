@@ -21,6 +21,13 @@ pub fn check_deck(deck: &Deck) -> Vec<Diagnostic> {
 
         for v in &ls.section.views {
             let ctx = format!("{file}: view {}", v.name);
+            for (name, call) in &v.sources {
+                if let Some(transform) = &call.transform
+                    && let Err(e) = jq_check(transform)
+                {
+                    diags.push(error(format!("{ctx}: source {name}: transform"), e));
+                }
+            }
             walk_layout(&v.layout, &ctx, &mut diags);
             // Templated strings anywhere in the view (source calls, action params, ...).
             check_templates_in(
@@ -32,6 +39,19 @@ pub fn check_deck(deck: &Deck) -> Vec<Diagnostic> {
 
         for p in &ls.section.procedures {
             let ctx = format!("{file}: procedure {}", p.name);
+            for param in &p.params {
+                if let Some(transform) = param
+                    .choices_from
+                    .as_ref()
+                    .and_then(|c| c.transform.as_ref())
+                    && let Err(e) = jq_check(transform)
+                {
+                    diags.push(error(
+                        format!("{ctx}: param {}: choices_from transform", param.name),
+                        e,
+                    ));
+                }
+            }
             for (i, step) in p.steps.iter().enumerate() {
                 let sctx = match &step.id {
                     Some(id) => format!("{ctx}: step {id}"),

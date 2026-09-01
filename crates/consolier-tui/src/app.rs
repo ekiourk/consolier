@@ -27,6 +27,11 @@ pub enum AppEvent {
     RunDone(Box<Report>),
     Section(SectionEvent),
     SectionDone(Box<SectionReport>),
+    Choices {
+        procedure: String,
+        param: String,
+        outcome: Result<Vec<String>, String>,
+    },
 }
 
 pub enum Screen {
@@ -155,8 +160,30 @@ impl App {
             self.request_run(name, serde_json::json!({}), false);
             return;
         }
+        let p = p.clone();
         self.screens
             .push(Screen::Form(FormScreen::new(p.clone(), prefill)));
+        // Fire the live-choices fetches; results land as AppEvent::Choices.
+        for param in &p.params {
+            let Some(call) = param.choices_from.clone() else {
+                continue;
+            };
+            let procedure = p.name.clone();
+            let param = param.name.clone();
+            let deck = self.deck.clone();
+            let profile = self.profile.clone();
+            let registry = self.registry.clone();
+            let tx = self.events_tx.clone();
+            tokio::spawn(async move {
+                let outcome =
+                    consolier_core::fetch_choices(&registry, &deck, &call, &profile).await;
+                let _ = tx.send(AppEvent::Choices {
+                    procedure,
+                    param,
+                    outcome,
+                });
+            });
+        }
     }
 
     /// Run now, or arm the confirm modal first for destructive procedures.
@@ -307,6 +334,19 @@ impl App {
                 self.cancel_run = None;
                 if let Some(Screen::SectionRun(s)) = self.screens.last_mut() {
                     s.on_done(*report);
+                }
+            }
+            AppEvent::Choices {
+                procedure,
+                param,
+                outcome,
+            } => {
+                for s in self.screens.iter_mut() {
+                    if let Screen::Form(fs) = s
+                        && fs.procedure_name() == procedure
+                    {
+                        fs.set_choices(&param, outcome.clone());
+                    }
                 }
             }
         }

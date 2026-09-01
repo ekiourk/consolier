@@ -234,6 +234,24 @@ fn validate_procedure(deck: &Deck, p: &Procedure, ctx: &str, diags: &mut Vec<Dia
                 format!("param {:?}: invalid pattern {pattern:?}: {e}", param.name),
             ));
         }
+        if let Some(call) = &param.choices_from {
+            let kinds = call.call_kinds();
+            if kinds.len() != 1 {
+                diags.push(Diagnostic::error(
+                    ctx,
+                    format!(
+                        "param {:?}: choices_from expects exactly one connector call, found {kinds:?}",
+                        param.name
+                    ),
+                ));
+            }
+            check_conn_ref(
+                deck,
+                call.conn_ref(),
+                &format!("{ctx}: param {}", param.name),
+                diags,
+            );
+        }
         use crate::model::ParamType::{Choice, Multichoice};
         if matches!(param.kind, Choice | Multichoice)
             && param.choices.is_empty()

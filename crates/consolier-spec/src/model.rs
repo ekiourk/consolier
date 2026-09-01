@@ -435,6 +435,9 @@ pub struct Retry {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Call {
+    /// jq applied to the (successful) result.
+    #[serde(default)]
+    pub transform: Option<String>,
     #[serde(default)]
     pub exec: Option<ExecCall>,
     #[serde(default)]
