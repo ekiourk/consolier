@@ -15,8 +15,8 @@ procedures:
   - name: largest-dirs
     doc: Largest directories under a path.
     params:
-      - {name: path, type: path, default: "/var"}
-      - {name: depth, type: int, default: 2}
+      - {name: path, type: path, default: "/var", doc: "directory tree to size up"}
+      - {name: depth, type: int, default: 2, doc: "how many directory levels to report"}
     steps:
       - id: du
         exec: {cmd: ["du", "-x", "--max-depth={{ params.depth }}", "-h", "{{ params.path }}"]}
@@ -28,7 +28,7 @@ procedures:
     warn_only: true
     requires: {commands: [smartctl]}
     params:
-      - {name: device, type: string, default: "/dev/sda"}
+      - {name: device, type: string, default: "/dev/sda", doc: "block device to query, e.g. /dev/nvme0n1"}
     steps:
       - id: smart
         exec: {cmd: ["smartctl", "-H", "{{ params.device }}"], sudo: true}

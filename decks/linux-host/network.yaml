@@ -13,16 +13,18 @@ views:
         - widget: {type: log, from: socks}
 procedures:
   - name: dns-check
+    doc: Does a hostname resolve from this machine?
     params:
-      - {name: host, type: string, default: "example.com"}
+      - {name: host, type: string, default: "example.com", doc: "hostname to resolve"}
     steps:
       - id: dns
         net: {op: dns, target: "{{ params.host }}"}
       - assert: '.steps.dns.addresses | length > 0'
         fail: "{{ params.host }} did not resolve"
   - name: tcp-check
+    doc: Can this machine open a TCP connection to a target?
     params:
-      - {name: target, type: string, required: true, doc: "host:port"}
+      - {name: target, type: string, required: true, doc: "host:port, e.g. db.internal:5432"}
     steps:
       - id: tcp
         net: {op: tcp, target: "{{ params.target }}", timeout: 5s}

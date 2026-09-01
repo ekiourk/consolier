@@ -9,8 +9,9 @@ views:
       widget: {type: log, from: journal, follow: true}
 procedures:
   - name: journal-for-unit
+    doc: The last 500 journal entries for one systemd unit.
     params:
-      - {name: unit, type: string, required: true}
+      - {name: unit, type: string, required: true, doc: "systemd unit name, e.g. sshd.service"}
     steps:
       - id: logs
         exec: {cmd: ["journalctl", "-u", "{{ params.unit }}", "-n", "500", "--no-pager"]}

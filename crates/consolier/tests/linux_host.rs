@@ -5,10 +5,14 @@ use std::path::Path;
 fn linux_host_deck_validates() {
     let deck_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../decks/linux-host");
     let outcome = consolier::validate_deck(&deck_dir, None).expect("deck loads");
-    let errors: Vec<String> = outcome.errors().map(ToString::to_string).collect();
+    let errors: Vec<String> = outcome
+        .diagnostics
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     assert!(
         errors.is_empty(),
-        "linux-host deck has errors:\n{}",
+        "linux-host deck has diagnostics (the dogfood deck must be clean, warnings included):\n{}",
         errors.join("\n")
     );
 }

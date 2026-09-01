@@ -36,6 +36,7 @@ procedures:
       - name: unit
         type: choice
         required: true
+        doc: "systemd unit to restart; ←/→ cycles the units found on this machine"
         choices_from:
           exec: {cmd: ["systemctl", "list-units", "--output=json", "--all"]}
           transform: ".json[].unit"
@@ -57,6 +58,7 @@ procedures:
       - name: unit
         type: choice
         required: true
+        doc: "systemd unit to stop; ←/→ cycles the units found on this machine"
         choices_from:
           exec: {cmd: ["systemctl", "list-units", "--output=json", "--all"]}
           transform: ".json[].unit"
@@ -68,6 +70,7 @@ procedures:
       - name: unit
         type: string
         required: true
+        doc: "systemd unit name; type it or ←/→ through the discovered units"
         choices_from:
           exec: {cmd: ["systemctl", "list-units", "--output=json", "--all"]}
           transform: ".json[].unit"
@@ -81,6 +84,7 @@ procedures:
     params:
       - name: units
         type: multichoice
+        doc: "comma-separated units that must be active on this machine"
         default: ["sshd.service", "systemd-journald.service"]
         choices: ["sshd.service", "systemd-journald.service", "dbus.service", "NetworkManager.service"]
     steps:

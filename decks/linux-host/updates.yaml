@@ -2,6 +2,7 @@ section: Updates
 doc: Pending package updates (dnf or apt, detected at run time).
 procedures:
   - name: pending-updates
+    doc: List packages with pending updates (dnf or apt, detected at run time).
     steps:
       - id: pm
         exec: {cmd: ["sh", "-c", "command -v dnf || command -v apt || true"]}
@@ -16,6 +17,7 @@ procedures:
       - {widget: log, from: dnf}
       - {widget: log, from: apt}
   - name: apply-updates
+    doc: Apply all pending package updates.
     destructive: true
     timeout: 15m
     steps:

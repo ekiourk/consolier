@@ -25,6 +25,13 @@ impl Diagnostic {
             message: message.into(),
         }
     }
+    fn warning(context: impl Into<String>, message: impl Into<String>) -> Self {
+        Diagnostic {
+            severity: Severity::Warning,
+            context: context.into(),
+            message: message.into(),
+        }
+    }
 }
 
 impl std::fmt::Display for Diagnostic {
@@ -216,6 +223,24 @@ fn validate_procedure(deck: &Deck, p: &Procedure, ctx: &str, diags: &mut Vec<Dia
             ctx,
             "a procedure needs at least one step",
         ));
+    }
+    // Docs render in menus and forms; their absence is an operator-facing gap.
+    if p.doc.is_none() {
+        diags.push(Diagnostic::warning(
+            ctx,
+            "no `doc:` — the menu shows nothing about it",
+        ));
+    }
+    for param in &p.params {
+        if param.doc.is_none() {
+            diags.push(Diagnostic::warning(
+                ctx,
+                format!(
+                    "param {:?} has no `doc:` — the form cannot explain it",
+                    param.name
+                ),
+            ));
+        }
     }
 
     let mut param_names = HashSet::new();

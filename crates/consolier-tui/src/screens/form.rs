@@ -262,7 +262,12 @@ impl FormScreen {
             .get(self.selected())
             .and_then(|f| f.spec.doc.clone())
             .or_else(|| self.procedure.doc.clone())
-            .unwrap_or_default();
+            .unwrap_or_else(|| {
+                self.fields
+                    .get(self.selected())
+                    .map(|f| synthesized_doc(&f.spec))
+                    .unwrap_or_default()
+            });
         frame.render_widget(
             Paragraph::new(Line::from(doc_text))
                 .wrap(Wrap { trim: false })
@@ -360,4 +365,27 @@ fn coerce(f: &Field) -> Result<Value, String> {
             Ok(Value::from(items))
         }
     }
+}
+
+/// When the deck says nothing, say what the spec knows.
+fn synthesized_doc(p: &consolier_spec::Param) -> String {
+    let mut parts = vec![format!("{}: {:?}", p.name, p.kind).to_lowercase()];
+    if p.required {
+        parts.push("required".into());
+    }
+    if let Some(d) = &p.default {
+        parts.push(format!("default {d}"));
+    }
+    if let Some(pat) = &p.pattern {
+        parts.push(format!("must match {pat}"));
+    }
+    if p.choices_from.is_some() {
+        parts.push("options are fetched live".into());
+    } else if !p.choices.is_empty() {
+        parts.push(format!("one of {:?}", p.choices));
+    }
+    format!(
+        "{}\n(no description in the deck — add `doc:` to this param)",
+        parts.join(", ")
+    )
 }
