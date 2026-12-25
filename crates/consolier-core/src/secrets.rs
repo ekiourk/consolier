@@ -73,8 +73,25 @@ pub struct Redactor(Vec<String>);
 
 impl Redactor {
     /// Values shorter than 4 chars are skipped — redacting "1" would shred output.
+    /// Each line of a multi-line secret is registered too: streamed output
+    /// is redacted per line, so a whole-secret match would never fire for
+    /// e.g. a PEM key. Lines under 4 chars stay unredacted (same policy).
     pub fn new(secrets: impl IntoIterator<Item = String>) -> Self {
-        let mut v: Vec<String> = secrets.into_iter().filter(|s| s.len() >= 4).collect();
+        let mut v: Vec<String> = Vec::new();
+        for secret in secrets {
+            if secret.len() < 4 {
+                continue;
+            }
+            for line in secret.lines() {
+                let line = line.trim_end_matches('\r');
+                if line.len() >= 4 {
+                    v.push(line.to_string());
+                }
+            }
+            v.push(secret);
+        }
+        v.sort();
+        v.dedup();
         // Longest first so substrings of other secrets don't leave fragments.
         v.sort_by_key(|s| std::cmp::Reverse(s.len()));
         Redactor(v)
@@ -127,6 +144,24 @@ mod tests {
         assert_eq!(secrets, vec!["hunter2xx"]);
         let red = Redactor::new(secrets);
         assert_eq!(red.redact_str("pw is hunter2xx!"), "pw is •••!");
+    }
+
+    #[test]
+    fn redactor_replaces_each_line_of_a_multiline_secret() {
+        // Streamed output is redacted line by line; a secret that spans
+        // lines (e.g. a PEM key from `${file:}`) must still match per line.
+        let red = Redactor::new(vec!["ALPHASECRETLINE\nBETASECRETLINE".to_string()]);
+        assert_eq!(red.redact_str("got BETASECRETLINE ok"), "got ••• ok");
+        assert_eq!(red.redact_str("ALPHASECRETLINE"), "•••");
+    }
+
+    #[test]
+    fn redactor_replaces_a_whole_multiline_secret_in_one_string() {
+        let red = Redactor::new(vec!["ALPHASECRETLINE\nBETASECRETLINE".to_string()]);
+        assert_eq!(
+            red.redact_str("x ALPHASECRETLINE\nBETASECRETLINE y"),
+            "x ••• y"
+        );
     }
 
     #[test]

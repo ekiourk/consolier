@@ -8,6 +8,7 @@ mod manager;
 pub mod proto;
 mod router;
 
+pub use consolier_core::Redactor;
 pub use host::{HostError, PluginHandle};
 pub use manager::{PluginManager, approve_plugin, approved_plugins, plugin_data_dir};
 pub use router::PluginRouter;

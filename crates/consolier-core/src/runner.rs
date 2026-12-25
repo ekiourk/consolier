@@ -220,11 +220,14 @@ pub async fn run_procedure(
             match eval(assert, &ctx) {
                 Ok(out) if truthy(&out) => {}
                 Ok(_) => {
+                    // The rendered message can embed secret params/profile
+                    // values from the context — redact like every other message.
                     let msg = step
                         .fail
                         .as_ref()
                         .map(|t| consolier_expr::template_render(t, &ctx).unwrap_or_else(|e| e))
                         .unwrap_or_else(|| format!("assert failed: {assert}"));
+                    let msg = opts.redact.redact_str(&msg);
                     v = v.combine(Verdict::Fail).downgraded(step.warn_only);
                     steps.push(StepReport {
                         index,
@@ -250,7 +253,7 @@ pub async fn run_procedure(
                 }
                 Err(e) => {
                     v = Verdict::Error.downgraded(step.warn_only);
-                    let msg = format!("assert error: {e}");
+                    let msg = opts.redact.redact_str(&format!("assert error: {e}"));
                     steps.push(StepReport {
                         index,
                         id: id.clone(),
@@ -539,4 +542,84 @@ async fn run_call_once(
         }
     }
     last
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connector::{Connector, ConnectorError};
+    use crate::secrets::Redactor;
+
+    struct OkExec;
+
+    #[async_trait::async_trait]
+    impl Connector for OkExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _p: Value, _c: &CallCtx) -> Result<Value, ConnectorError> {
+            Ok(json!({"success": true, "exit_code": 0, "stdout": "hello\n"}))
+        }
+    }
+
+    fn deck() -> Deck {
+        Deck {
+            root: "/dev/null".into(),
+            meta: serde_json::from_value(json!({"name": "t"})).unwrap(),
+            sections: vec![],
+        }
+    }
+
+    /// Run a two-step procedure whose assert always fails with `fail`,
+    /// holding a secret-typed param and a profile secret.
+    async fn run_assert_fail(fail: &str) -> Report {
+        let procedure: Procedure = serde_json::from_value(json!({
+            "name": "guarded",
+            "doc": "always fails its assert",
+            "params": [
+                {"name": "token", "type": "secret", "required": true, "doc": "the token"}
+            ],
+            "steps": [
+                {"id": "x", "exec": {"cmd": ["true"]}},
+                {"assert": ".steps.x.success == false", "fail": fail}
+            ]
+        }))
+        .unwrap();
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(OkExec));
+        run_procedure(
+            &registry,
+            &deck(),
+            &procedure,
+            RunOptions {
+                profile: json!({"api_key": "PROFILESECRET99"}),
+                params: json!({"token": "PARAMSECRET99"}),
+                events: None,
+                cancel: CancellationToken::new(),
+                redact: Redactor::new(vec!["PROFILESECRET99".to_string()]),
+            },
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn assert_fail_message_redacts_secret_typed_params() {
+        let report = run_assert_fail("token was {{ params.token }}").await;
+        assert_eq!(report.steps[1].verdict, Verdict::Fail);
+        assert_eq!(
+            report.steps[1].message.as_deref(),
+            Some("token was •••"),
+            "the rendered fail message must not carry the secret param value"
+        );
+    }
+
+    #[tokio::test]
+    async fn assert_fail_message_redacts_profile_secrets() {
+        let report = run_assert_fail("key was {{ profile.api_key }}").await;
+        assert_eq!(
+            report.steps[1].message.as_deref(),
+            Some("key was •••"),
+            "the rendered fail message must not carry profile secret values"
+        );
+    }
 }

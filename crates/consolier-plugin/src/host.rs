@@ -39,7 +39,11 @@ pub struct PluginHandle {
 }
 
 impl PluginHandle {
-    pub async fn spawn(name: &str, binary: &Path) -> Result<Self, HostError> {
+    pub async fn spawn(
+        name: &str,
+        binary: &Path,
+        redact: consolier_core::Redactor,
+    ) -> Result<Self, HostError> {
         let mut child = tokio::process::Command::new(binary)
             .arg("--stdio")
             .stdin(Stdio::piped())
@@ -63,6 +67,7 @@ impl PluginHandle {
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
+                let line = redact.redact_str(&line);
                 tracing::info!(target: "plugin", plugin = %log_name, "{line}");
             }
         });

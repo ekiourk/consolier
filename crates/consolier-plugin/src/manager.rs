@@ -57,6 +57,17 @@ pub fn approve_plugin(name: &str) -> std::io::Result<PathBuf> {
 #[derive(Default)]
 pub struct PluginManager {
     live: Mutex<HashMap<String, Arc<PluginHandle>>>,
+    /// Applied to plugin stderr before it becomes log events.
+    redact: consolier_core::Redactor,
+}
+
+impl PluginManager {
+    pub fn new(redact: consolier_core::Redactor) -> Self {
+        PluginManager {
+            live: Mutex::new(HashMap::new()),
+            redact,
+        }
+    }
 }
 
 impl PluginManager {
@@ -86,7 +97,7 @@ impl PluginManager {
                  install it with `consolier plugin install {name}`"
             ))
         })?;
-        let handle = Arc::new(PluginHandle::spawn(name, &binary).await?);
+        let handle = Arc::new(PluginHandle::spawn(name, &binary, self.redact.clone()).await?);
         live.insert(name.to_string(), handle.clone());
         Ok(handle)
     }

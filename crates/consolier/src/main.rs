@@ -380,7 +380,12 @@ async fn cmd_plugin(cmd: PluginCmd) -> anyhow::Result<ExitCode> {
                     "plugin {name:?} is not installed (no consolier-plugin-{name} found)"
                 );
             };
-            let handle = consolier_plugin::PluginHandle::spawn(&name, &binary).await?;
+            let handle = consolier_plugin::PluginHandle::spawn(
+                &name,
+                &binary,
+                consolier_core::Redactor::default(),
+            )
+            .await?;
             println!(
                 "{} v{} — {}
 declared permissions:
@@ -505,7 +510,7 @@ async fn cmd_run(
         .clone();
     let params = consolier::build_params(&proc, &params)?;
 
-    let registry = full_registry();
+    let registry = full_registry(redact.clone());
     let cancel = CancellationToken::new();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
@@ -596,7 +601,7 @@ async fn cmd_run_section(
         let known: Vec<&String> = deck.sections.iter().map(|ls| &ls.section.section).collect();
         anyhow::bail!("no section named {section:?} (sections: {known:?})");
     }
-    let registry = full_registry();
+    let registry = full_registry(redact.clone());
     let cancel = CancellationToken::new();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
@@ -664,7 +669,7 @@ async fn cmd_view(
     let v = consolier::find_view(&deck, &view)
         .ok_or_else(|| anyhow::anyhow!("no view named {view:?} in this deck"))?
         .clone();
-    let registry = full_registry();
+    let registry = full_registry(redact.clone());
     let snapshot = consolier_core::snapshot_view(&registry, &deck, &v, &profile, &redact).await;
     println!("{}", serde_json::to_string_pretty(&snapshot)?);
     Ok(ExitCode::SUCCESS)
@@ -686,7 +691,7 @@ async fn cmd_tui(
     logs: std::sync::Arc<consolier_core::obs::LogBuffer>,
 ) -> anyhow::Result<ExitCode> {
     let (deck, profile, redact) = load_checked(&deck_dir, profile.as_deref())?;
-    let registry = full_registry();
+    let registry = full_registry(redact.clone());
     consolier_tui::run_tui(deck, profile, registry, redact, logs).await?;
     Ok(ExitCode::SUCCESS)
 }
@@ -734,7 +739,7 @@ fn init_logging(ring: Option<std::sync::Arc<consolier_core::obs::LogBuffer>>, st
 
 fn cmd_doctor(deck_dir: &Path) -> anyhow::Result<ExitCode> {
     println!("consolier {}", env!("CARGO_PKG_VERSION"));
-    let registry = full_registry();
+    let registry = full_registry(consolier_core::Redactor::default());
     println!("connectors: {}", registry.kinds().join(", "));
 
     match consolier::validate_deck(deck_dir, None) {
@@ -779,9 +784,9 @@ fn cmd_doctor(deck_dir: &Path) -> anyhow::Result<ExitCode> {
 }
 
 /// Built-ins plus the plugin router (approved plugins only).
-fn full_registry() -> consolier_core::Registry {
+fn full_registry(redact: consolier_core::Redactor) -> consolier_core::Registry {
     let mut registry = consolier_connectors::builtin_registry();
-    let manager = std::sync::Arc::new(consolier_plugin::PluginManager::default());
+    let manager = std::sync::Arc::new(consolier_plugin::PluginManager::new(redact));
     registry.register(std::sync::Arc::new(consolier_plugin::PluginRouter::new(
         manager,
         consolier_plugin::approved_plugins(),

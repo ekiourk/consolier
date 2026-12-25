@@ -187,10 +187,11 @@ impl App {
             let deck = self.deck.clone();
             let profile = self.profile.clone();
             let registry = self.registry.clone();
+            let redact = self.redact.clone();
             let tx = self.events_tx.clone();
             tokio::spawn(async move {
                 let outcome =
-                    consolier_core::fetch_choices(&registry, &deck, &call, &profile).await;
+                    consolier_core::fetch_choices(&registry, &deck, &call, &profile, &redact).await;
                 let _ = tx.send(AppEvent::Choices {
                     procedure,
                     param,

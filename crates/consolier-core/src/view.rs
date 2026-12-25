@@ -96,6 +96,7 @@ pub async fn fetch_choices(
     deck: &Deck,
     call: &consolier_spec::Call,
     profile: &Value,
+    redact: &crate::secrets::Redactor,
 ) -> Result<Vec<String>, String> {
     let ctx = json!({
         "profile": profile,
@@ -104,11 +105,12 @@ pub async fn fetch_choices(
     });
     let value = run_source(registry, deck, call, &ctx).await;
     if value.get("success").and_then(Value::as_bool) == Some(false) {
-        let err = value
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("choices call failed")
-            .to_string();
+        let err = redact.redact_str(
+            value
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("choices call failed"),
+        );
         tracing::warn!(target: "choices", "{err}");
         return Err(err);
     }
@@ -131,8 +133,8 @@ pub async fn fetch_choices(
     let options: Vec<String> = items
         .into_iter()
         .map(|v| match v {
-            Value::String(s) => s,
-            other => other.to_string(),
+            Value::String(s) => redact.redact_str(&s),
+            other => redact.redact_str(&other.to_string()),
         })
         .collect();
     tracing::debug!(target: "choices", count = options.len(), "fetched");
@@ -172,6 +174,35 @@ mod tests {
         }
     }
 
+    struct SecretExec;
+    #[async_trait::async_trait]
+    impl Connector for SecretExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _p: Value, _c: &CallCtx) -> Result<Value, ConnectorError> {
+            Ok(json!({"success": true,
+                "json": ["sshd.service", "CHOICESECRET99"],
+                "stdout": "raw\n"}))
+        }
+    }
+
+    struct FailingExec;
+    #[async_trait::async_trait]
+    impl Connector for FailingExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _p: Value, _c: &CallCtx) -> Result<Value, ConnectorError> {
+            Ok(json!({"success": false,
+                "error": "lookup failed for CHOICESECRET99"}))
+        }
+    }
+
+    fn secret_redactor() -> crate::secrets::Redactor {
+        crate::secrets::Redactor::new(vec!["CHOICESECRET99".to_string()])
+    }
+
     fn deck() -> consolier_spec::Deck {
         consolier_spec::Deck {
             root: "/dev/null".into(),
@@ -187,9 +218,15 @@ mod tests {
         let call: consolier_spec::Call =
             serde_json::from_value(json!({"exec": {"cmd": ["x"]}, "transform": ".json[].unit"}))
                 .unwrap();
-        let out = fetch_choices(&registry, &deck(), &call, &json!({}))
-            .await
-            .unwrap();
+        let out = fetch_choices(
+            &registry,
+            &deck(),
+            &call,
+            &json!({}),
+            &crate::secrets::Redactor::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(out, vec!["sshd.service", "cron.service"]);
     }
 
@@ -199,10 +236,40 @@ mod tests {
         registry.register(std::sync::Arc::new(FakeExec));
         let call: consolier_spec::Call =
             serde_json::from_value(json!({"exec": {"cmd": ["x"]}})).unwrap();
-        let out = fetch_choices(&registry, &deck(), &call, &json!({}))
-            .await
-            .unwrap();
+        let out = fetch_choices(
+            &registry,
+            &deck(),
+            &call,
+            &json!({}),
+            &crate::secrets::Redactor::default(),
+        )
+        .await
+        .unwrap();
         // .json is an array of objects: stringified as JSON.
         assert_eq!(out[0], "{\"unit\":\"sshd.service\"}");
+    }
+
+    #[tokio::test]
+    async fn fetch_choices_redacts_secret_values_in_options() {
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(SecretExec));
+        let call: consolier_spec::Call =
+            serde_json::from_value(json!({"exec": {"cmd": ["x"]}})).unwrap();
+        let out = fetch_choices(&registry, &deck(), &call, &json!({}), &secret_redactor())
+            .await
+            .unwrap();
+        assert_eq!(out, vec!["sshd.service", "•••"]);
+    }
+
+    #[tokio::test]
+    async fn fetch_choices_redacts_secrets_in_error_messages() {
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(FailingExec));
+        let call: consolier_spec::Call =
+            serde_json::from_value(json!({"exec": {"cmd": ["x"]}})).unwrap();
+        let err = fetch_choices(&registry, &deck(), &call, &json!({}), &secret_redactor())
+            .await
+            .unwrap_err();
+        assert_eq!(err, "lookup failed for •••");
     }
 }
