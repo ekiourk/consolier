@@ -177,15 +177,10 @@ impl Redactor {
                 }
             }
             Value::Array(items) => items.iter_mut().for_each(|i| self.redact_value(i)),
-            Value::Object(map) => {
-                let old = std::mem::take(map);
-                let mut masked = serde_json::Map::with_capacity(old.len());
-                for (k, mut v) in old {
-                    self.redact_value(&mut v);
-                    masked.insert(self.redact_str(&k), v);
-                }
-                *map = masked;
-            }
+            // Keys stay intact: masking them breaks key lookups (table
+            // columns), renames report fields, and can collapse distinct
+            // keys. UIs mask key *text* at draw time instead.
+            Value::Object(map) => map.values_mut().for_each(|v| self.redact_value(v)),
             _ => {}
         }
     }
@@ -274,13 +269,24 @@ mod tests {
     }
 
     #[test]
-    fn redactor_masks_secret_object_keys() {
+    fn redactor_leaves_object_keys_aligned_with_their_values() {
+        // Keys are NOT masked: renaming a key breaks table lookups by
+        // column name, renames report fields ("success": true), and can
+        // collapse distinct keys into one. Values still mask.
         let red = Redactor::new(vec!["production".to_string()]);
-        let mut v = serde_json::json!({"production": "x", "stage": "production"});
+        let mut v = serde_json::json!({
+            "aaa": "A-VAL", "production": "P-VAL", "zzz": "Z-VAL", "stage": "production"
+        });
         red.redact_value(&mut v);
-        assert!(v.get("production").is_none(), "secret key survived: {v}");
-        assert_eq!(v["•••"], "x");
+        assert_eq!(v["aaa"], "A-VAL");
+        assert_eq!(v["production"], "P-VAL");
+        assert_eq!(v["zzz"], "Z-VAL");
         assert_eq!(v["stage"], "•••");
+        assert_eq!(
+            v.as_object().unwrap().len(),
+            4,
+            "no entries may collapse: {v}"
+        );
     }
 
     #[test]

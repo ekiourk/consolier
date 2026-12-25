@@ -13,8 +13,9 @@ use crate::app::Nav;
 use crate::data;
 use crate::theme;
 
-/// JSON as an indented tree, arrays as `[i]`, depth-capped.
-fn tree_lines(value: &Value, depth: usize, out: &mut Vec<String>) {
+/// JSON as an indented tree, arrays as `[i]`, depth-capped. Object keys
+/// are display text here, so they are masked like other drawn strings.
+fn tree_lines(value: &Value, depth: usize, out: &mut Vec<String>, redact: &Redactor) {
     if depth > 7 || out.len() > 500 {
         return;
     }
@@ -22,10 +23,11 @@ fn tree_lines(value: &Value, depth: usize, out: &mut Vec<String>) {
     match value {
         Value::Object(map) => {
             for (k, v) in map {
+                let k = redact.redact_str(k);
                 match v {
                     Value::Object(_) | Value::Array(_) => {
                         out.push(format!("{pad}▸ {k}"));
-                        tree_lines(v, depth + 1, out);
+                        tree_lines(v, depth + 1, out, redact);
                     }
                     other => out.push(format!("{pad}{k}: {}", crate::data::cell(other))),
                 }
@@ -36,7 +38,7 @@ fn tree_lines(value: &Value, depth: usize, out: &mut Vec<String>) {
                 match v {
                     Value::Object(_) | Value::Array(_) => {
                         out.push(format!("{pad}▸ [{i}]"));
-                        tree_lines(v, depth + 1, out);
+                        tree_lines(v, depth + 1, out, redact);
                     }
                     other => out.push(format!("{pad}[{i}]: {}", crate::data::cell(other))),
                 }
@@ -398,7 +400,7 @@ impl ViewScreen {
                     self.selected_original = order.get(sel).copied().unwrap_or(0);
                     self.table_items = items.clone();
                 }
-                let header = Row::new(cols.iter().map(|c| Cell::from(c.clone())))
+                let header = Row::new(cols.iter().map(|c| Cell::from(self.redact.redact_str(c))))
                     .style(theme::title_style());
                 let rows: Vec<Row> = display_rows
                     .into_iter()
@@ -446,7 +448,10 @@ impl ViewScreen {
                 let rows: Vec<Row> = data::as_pairs(&self.redacted(&value))
                     .into_iter()
                     .map(|(k, v)| {
-                        Row::new([Cell::from(k).style(theme::title_style()), Cell::from(v)])
+                        Row::new([
+                            Cell::from(self.redact.redact_str(&k)).style(theme::title_style()),
+                            Cell::from(v),
+                        ])
                     })
                     .collect();
                 let table = Table::new(rows, [Constraint::Percentage(35), Constraint::Fill(1)])
@@ -501,7 +506,7 @@ impl ViewScreen {
             Widget::Tree { from } => {
                 let value = data::resolve_from(from, &self.snapshot, selected);
                 let mut lines = Vec::new();
-                tree_lines(&self.redacted(&value), 0, &mut lines);
+                tree_lines(&self.redacted(&value), 0, &mut lines, &self.redact);
                 let visible = area.height.saturating_sub(2) as usize;
                 lines.truncate(visible.max(1));
                 frame.render_widget(

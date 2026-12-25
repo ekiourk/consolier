@@ -282,6 +282,53 @@ fn view_error_panel_redacts_source_errors() {
 }
 
 #[test]
+fn table_header_masks_secret_column_names_but_values_stay_under_their_headings() {
+    // A column *named* by a secret value: the header is masked at draw
+    // time, but the value under it must still be P-VAL (key masking in
+    // the snapshot copy used to leave the cell empty / shift values).
+    let view: View = serde_json::from_value(json!({
+        "name": "StageTable",
+        "sources": {"units": {"exec": {"cmd": ["true"]}}},
+        "layout": {"widget": {"type": "table", "from": "units | .json",
+            "columns": ["aaa", "production", "zzz"]}}
+    }))
+    .unwrap();
+    let mut screen = ViewScreen::new(view, &Redactor::new(vec!["production".to_string()]));
+    let mut data = IndexMap::new();
+    data.insert(
+        "units".to_string(),
+        json!({"success": true, "json": [
+            {"aaa": "A-VAL", "production": "P-VAL", "zzz": "Z-VAL"},
+        ]}),
+    );
+    screen.set_snapshot(data);
+    let shown = render(80, 24, |f| screen.render(f));
+    assert!(
+        !shown.contains("production"),
+        "secret column name displayed in the header:\n{shown}"
+    );
+    assert!(shown.contains("•••"), "expected a masked header:\n{shown}");
+    for value in ["A-VAL", "P-VAL", "Z-VAL"] {
+        assert!(shown.contains(value), "value {value} missing:\n{shown}");
+    }
+    // Values stay under their own headings: A-VAL appears before P-VAL
+    // before Z-VAL on the data line (column order is preserved).
+    let line = shown
+        .lines()
+        .find(|l| l.contains("A-VAL"))
+        .expect("data line");
+    let (a, p, z) = (
+        line.find("A-VAL").unwrap(),
+        line.find("P-VAL").unwrap(),
+        line.find("Z-VAL").unwrap(),
+    );
+    assert!(
+        a < p && p < z,
+        "values shifted under wrong headings:\n{line}"
+    );
+}
+
+#[test]
 fn form_screen() {
     let deck = deck();
     let mut prefill = IndexMap::new();

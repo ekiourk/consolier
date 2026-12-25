@@ -31,7 +31,8 @@ multi-line secret, and its JSON-escaped form. Secrets — and lines inside
 multi-line secrets — shorter than four characters are not redacted:
 masking them would shred ordinary output, so use longer secrets. Other
 encodings (URL/base64 escaping, language-specific reprs such as
-Python's) are not covered.
+Python's) are not covered. Object keys are not masked (that would
+misalign tables and rename report fields); don't use secrets as keys.
 
 ## Sections
 
