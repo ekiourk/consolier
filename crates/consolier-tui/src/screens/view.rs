@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use consolier_core::Redactor;
 use consolier_spec::{Direction as SpecDir, LayoutNode, View, Widget, widget_from_exprs};
 use indexmap::IndexMap;
 use ratatui::Frame;
@@ -47,7 +48,11 @@ fn tree_lines(value: &Value, depth: usize, out: &mut Vec<String>) {
 
 pub struct ViewScreen {
     pub view: View,
+    /// RAW source values. Logic (status asserts, highlighting, $selected,
+    /// filter/sort, row-action prefills) runs on these; widgets mask a
+    /// copy at draw time via `redacted`.
     snapshot: IndexMap<String, Value>,
+    redact: Redactor,
     last_refresh: Option<Instant>,
     fetching: bool,
     table_state: TableState,
@@ -68,12 +73,13 @@ pub struct ViewScreen {
 }
 
 impl ViewScreen {
-    pub fn new(view: View) -> Self {
+    pub fn new(view: View, redact: &Redactor) -> Self {
         let mut table_state = TableState::default();
         table_state.select(Some(0));
         ViewScreen {
             view,
             snapshot: IndexMap::new(),
+            redact: redact.clone(),
             last_refresh: None,
             fetching: true,
             table_state,
@@ -95,6 +101,15 @@ impl ViewScreen {
         self.fetching = false;
         let layout = self.view.layout.clone();
         self.feed_history(&layout);
+    }
+
+    /// A redacted copy of a resolved value, for drawing only. Resolving
+    /// against the raw snapshot first keeps jq logic (`select(...)`,
+    /// `$selected`, highlight conditions) operating on real values.
+    fn redacted(&self, value: &Value) -> Value {
+        let mut shown = value.clone();
+        self.redact.redact_value(&mut shown);
+        shown
     }
 
     /// Push the current value of every sparkline/chart binding into history.
@@ -320,7 +335,7 @@ impl ViewScreen {
                 && let Some(err) = data::source_error(base)
             {
                 frame.render_widget(
-                    Paragraph::new(format!("⚠ {err}"))
+                    Paragraph::new(format!("⚠ {}", self.redact.redact_str(&err)))
                         .style(theme::token_style("warn"))
                         .wrap(Wrap { trim: false })
                         .block(Block::bordered().title(format!(" {source} "))),
@@ -337,8 +352,11 @@ impl ViewScreen {
                 sort,
                 highlight,
             } => {
-                let value = data::resolve_from(from, &self.snapshot, selected);
-                let (cols, mut rows, mut items) = data::table_rows(&value, columns);
+                let raw_value = data::resolve_from(from, &self.snapshot, selected);
+                let shown_value = self.redacted(&raw_value);
+                let (cols, mut rows, mut items) = data::table_rows(&raw_value, columns);
+                let (_, shown_rows, _) = data::table_rows(&shown_value, columns);
+                let mut display_rows = shown_rows;
                 let total = rows.len();
                 let is_focus = *first_table;
                 if is_focus {
@@ -374,6 +392,7 @@ impl ViewScreen {
                     }
                     rows = order.iter().map(|&i| rows[i].clone()).collect();
                     items = order.iter().map(|&i| items[i].clone()).collect();
+                    display_rows = order.iter().map(|&i| display_rows[i].clone()).collect();
                     let sel = self.selected().min(rows.len().saturating_sub(1));
                     self.table_state.select(Some(sel));
                     self.selected_original = order.get(sel).copied().unwrap_or(0);
@@ -381,7 +400,7 @@ impl ViewScreen {
                 }
                 let header = Row::new(cols.iter().map(|c| Cell::from(c.clone())))
                     .style(theme::title_style());
-                let rows: Vec<Row> = rows
+                let rows: Vec<Row> = display_rows
                     .into_iter()
                     .enumerate()
                     .map(|(i, cells)| {
@@ -424,7 +443,7 @@ impl ViewScreen {
             }
             Widget::Keyvalue { from } => {
                 let value = data::resolve_from(from, &self.snapshot, selected);
-                let rows: Vec<Row> = data::as_pairs(&value)
+                let rows: Vec<Row> = data::as_pairs(&self.redacted(&value))
                     .into_iter()
                     .map(|(k, v)| {
                         Row::new([Cell::from(k).style(theme::title_style()), Cell::from(v)])
@@ -436,7 +455,7 @@ impl ViewScreen {
             }
             Widget::Log { from, .. } => {
                 let value = data::resolve_from(from, &self.snapshot, selected);
-                let lines = data::as_lines(&value);
+                let lines = data::as_lines(&self.redacted(&value));
                 let visible = area.height.saturating_sub(2) as usize;
                 let tail: Vec<_> = lines.iter().rev().take(visible).rev().cloned().collect();
                 frame.render_widget(
@@ -448,10 +467,12 @@ impl ViewScreen {
             }
             Widget::Text { from, content } | Widget::Markdown { from, content } => {
                 let text = match (from, content) {
-                    (Some(from), _) => {
-                        data::as_lines(&data::resolve_from(from, &self.snapshot, selected))
-                            .join("\n")
-                    }
+                    (Some(from), _) => data::as_lines(&self.redacted(&data::resolve_from(
+                        from,
+                        &self.snapshot,
+                        selected,
+                    )))
+                    .join("\n"),
                     (None, Some(c)) => c.clone(),
                     _ => String::new(),
                 };
@@ -469,7 +490,10 @@ impl ViewScreen {
                 frame.render_widget(
                     Gauge::default()
                         .ratio(ratio)
-                        .label(label.clone().unwrap_or_else(|| format!("{n:.1}")))
+                        .label(
+                            self.redact
+                                .redact_str(&label.clone().unwrap_or_else(|| format!("{n:.1}"))),
+                        )
                         .block(Block::bordered().title(format!(" {from} "))),
                     area,
                 );
@@ -477,7 +501,7 @@ impl ViewScreen {
             Widget::Tree { from } => {
                 let value = data::resolve_from(from, &self.snapshot, selected);
                 let mut lines = Vec::new();
-                tree_lines(&value, 0, &mut lines);
+                tree_lines(&self.redacted(&value), 0, &mut lines);
                 let visible = area.height.saturating_sub(2) as usize;
                 lines.truncate(visible.max(1));
                 frame.render_widget(
@@ -505,7 +529,12 @@ impl ViewScreen {
                     Ok(_) => consolier_core::Verdict::Fail,
                     Err(_) => consolier_core::Verdict::Error,
                 };
-                let text = format!("{verdict}  {}", label.as_deref().unwrap_or(assert));
+                // The assert itself runs on the raw snapshot above; only
+                // the badge text (label or the assert expression) is masked.
+                let text = self.redact.redact_str(&format!(
+                    "{verdict}  {}",
+                    label.as_deref().unwrap_or(assert)
+                ));
                 frame.render_widget(
                     Paragraph::new(text)
                         .style(theme::verdict_style(verdict))

@@ -14,6 +14,26 @@ pub async fn snapshot_view(
     profile: &Value,
     redact: &crate::secrets::Redactor,
 ) -> IndexMap<String, Value> {
+    let mut out = snapshot_view_raw(registry, deck, view, profile, redact).await;
+    for value in out.values_mut() {
+        redact.redact_value(value);
+    }
+    out
+}
+
+/// Fetch every source once and keep the values RAW. The TUI needs the
+/// real values for row actions, `$selected`, status asserts and
+/// highlighting — it masks at draw time instead. `redact` is only used
+/// for the connectors' call context (e.g. plugin stderr), never applied
+/// to the returned values. Headless `consolier view` uses
+/// [`snapshot_view`], which redacts.
+pub async fn snapshot_view_raw(
+    registry: &Registry,
+    deck: &Deck,
+    view: &View,
+    profile: &Value,
+    redact: &crate::secrets::Redactor,
+) -> IndexMap<String, Value> {
     let ctx = json!({
         "profile": profile,
         "env": std::env::vars().map(|(k, v)| (k, Value::String(v)))
@@ -23,12 +43,11 @@ pub async fn snapshot_view(
     let started = std::time::Instant::now();
     let mut out = IndexMap::new();
     for (name, call) in &view.sources {
-        let mut value = run_source(registry, deck, call, &ctx, redact).await;
-        redact.redact_value(&mut value);
+        let value = run_source(registry, deck, call, &ctx, redact).await;
         if let Some(err) = value.get("error").and_then(Value::as_str)
             && value.get("success") == Some(&Value::Bool(false))
         {
-            tracing::warn!(target: "view", view = %view.name, source = %name, "{err}");
+            tracing::warn!(target: "view", view = %view.name, source = %name, "{}", redact.redact_str(err));
         }
         out.insert(name.clone(), value);
     }
@@ -214,6 +233,60 @@ mod tests {
             meta: serde_json::from_value(json!({"name": "t"})).unwrap(),
             sections: vec![],
         }
+    }
+
+    struct SecretSourceExec;
+    #[async_trait::async_trait]
+    impl Connector for SecretSourceExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _p: Value, _c: &CallCtx) -> Result<Value, ConnectorError> {
+            Ok(json!({"success": true, "stdout": "stage production\n"}))
+        }
+    }
+
+    fn secret_view() -> consolier_spec::View {
+        serde_json::from_value(json!({
+            "name": "V",
+            "sources": {"x": {"exec": {"cmd": ["x"]}}},
+            "layout": {"widget": {"type": "text", "from": "x"}}
+        }))
+        .unwrap()
+    }
+
+    fn production_redactor() -> crate::secrets::Redactor {
+        crate::secrets::Redactor::new(vec!["production".to_string()])
+    }
+
+    #[tokio::test]
+    async fn snapshot_view_raw_keeps_source_values_unredacted_for_the_tui() {
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(SecretSourceExec));
+        let out = super::snapshot_view_raw(
+            &registry,
+            &deck(),
+            &secret_view(),
+            &json!({}),
+            &production_redactor(),
+        )
+        .await;
+        assert_eq!(out["x"]["stdout"], "stage production\n");
+    }
+
+    #[tokio::test]
+    async fn snapshot_view_still_redacts_source_values_for_headless_output() {
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(SecretSourceExec));
+        let out = super::snapshot_view(
+            &registry,
+            &deck(),
+            &secret_view(),
+            &json!({}),
+            &production_redactor(),
+        )
+        .await;
+        assert_eq!(out["x"]["stdout"], "stage •••\n");
     }
 
     #[tokio::test]

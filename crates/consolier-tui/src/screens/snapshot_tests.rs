@@ -143,7 +143,7 @@ fn home_screen() {
 #[test]
 fn view_screen_with_data() {
     let deck = deck();
-    let mut screen = ViewScreen::new(find_view(&deck, "Units"));
+    let mut screen = ViewScreen::new(find_view(&deck, "Units"), &Redactor::default());
     screen.set_snapshot(units_snapshot());
     insta::assert_snapshot!("view_units_80x24", render(80, 24, |f| screen.render(f)));
     insta::assert_snapshot!("view_units_120x40", render(120, 40, |f| screen.render(f)));
@@ -152,7 +152,7 @@ fn view_screen_with_data() {
 #[test]
 fn view_screen_filtered() {
     let deck = deck();
-    let mut screen = ViewScreen::new(find_view(&deck, "Units"));
+    let mut screen = ViewScreen::new(find_view(&deck, "Units"), &Redactor::default());
     screen.set_snapshot(units_snapshot());
     // A first render teaches the screen its table is filterable (as in the
     // real event loop, where drawing always precedes input).
@@ -177,7 +177,7 @@ fn view_screen_filtered() {
 #[test]
 fn view_degrades_gracefully_without_data() {
     let deck = deck();
-    let mut screen = ViewScreen::new(find_view(&deck, "Units"));
+    let mut screen = ViewScreen::new(find_view(&deck, "Units"), &Redactor::default());
     let mut data = IndexMap::new();
     // The units call failed outright (say, no systemd on this host)…
     data.insert(
@@ -196,6 +196,89 @@ fn view_degrades_gracefully_without_data() {
         "view_units_no_data_80x24",
         render(80, 24, |f| screen.render(f))
     );
+}
+
+fn stage_snapshot() -> IndexMap<String, serde_json::Value> {
+    let mut data = IndexMap::new();
+    data.insert(
+        "units".to_string(),
+        json!({"success": true, "json": [
+            {"unit": "a.service", "stage": "production"},
+        ]}),
+    );
+    data
+}
+
+#[test]
+fn view_displays_redacted_values_but_actions_prefill_raw_rows() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+
+    let view: View = serde_json::from_value(json!({
+        "name": "StageView",
+        "sources": {"units": {"exec": {"cmd": ["true"]}}},
+        "layout": {"widget": {"type": "table", "from": "units | .json", "columns": ["unit", "stage"]}},
+        "actions": [
+            {"key": "r", "run": "restart-unit", "params": {"stage": "{{ row.stage }}"}}
+        ]
+    }))
+    .unwrap();
+    let mut screen = ViewScreen::new(view, &Redactor::new(vec!["production".to_string()]));
+    screen.set_snapshot(stage_snapshot());
+    let shown = render(80, 24, |f| screen.render(f));
+    assert!(
+        !shown.contains("production"),
+        "secret value displayed in the table:\n{shown}"
+    );
+    assert!(shown.contains("•••"), "expected a masked cell:\n{shown}");
+    // The row action prefills from the RAW row: pressing Enter in the
+    // form must submit the real value, not the masked display text.
+    match screen.on_key(KeyEvent::from(KeyCode::Char('r'))) {
+        Nav::OpenForm { prefill, .. } => assert_eq!(prefill["stage"].as_str(), "production"),
+        _ => panic!("expected the r action to open the form"),
+    }
+}
+
+#[test]
+fn view_status_assert_evaluates_against_raw_values() {
+    let view: View = serde_json::from_value(json!({
+        "name": "StageStatus",
+        "sources": {"units": {"exec": {"cmd": ["true"]}}},
+        "layout": {"widget": {"type": "status",
+            "assert": ".units.json[0].stage == \"production\"",
+            "label": "stage correct"}}
+    }))
+    .unwrap();
+    let mut screen = ViewScreen::new(view, &Redactor::new(vec!["production".to_string()]));
+    screen.set_snapshot(stage_snapshot());
+    let shown = render(80, 24, |f| screen.render(f));
+    assert!(
+        shown.contains("OK"),
+        "status assert must run on raw values:\n{shown}"
+    );
+    assert!(!shown.contains("production"), "secret displayed:\n{shown}");
+}
+
+#[test]
+fn view_error_panel_redacts_source_errors() {
+    let view: View = serde_json::from_value(json!({
+        "name": "ErrView",
+        "sources": {"units": {"exec": {"cmd": ["true"]}}},
+        "layout": {"widget": {"type": "text", "from": "units"}}
+    }))
+    .unwrap();
+    let mut screen = ViewScreen::new(view, &Redactor::new(vec!["production".to_string()]));
+    let mut data = IndexMap::new();
+    data.insert(
+        "units".to_string(),
+        json!({"success": false, "error": "bad production happened"}),
+    );
+    screen.set_snapshot(data);
+    let shown = render(80, 24, |f| screen.render(f));
+    assert!(
+        !shown.contains("production"),
+        "secret displayed in the error panel:\n{shown}"
+    );
+    assert!(shown.contains("•••"), "expected a masked error:\n{shown}");
 }
 
 #[test]
