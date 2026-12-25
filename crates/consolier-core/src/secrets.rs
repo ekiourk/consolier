@@ -167,8 +167,25 @@ impl Redactor {
         }
         match value {
             Value::String(s) => *s = self.redact_str(s),
+            // An all-digit secret comes back from JSON parsing as a number
+            // (exec stdout, a numeric-looking param). Mask it only on an
+            // exact textual match — substring matching would mask
+            // ordinary numbers that merely contain the digits.
+            Value::Number(n) => {
+                if self.0.iter().any(|s| s == &n.to_string()) {
+                    *value = Value::String("•••".to_string());
+                }
+            }
             Value::Array(items) => items.iter_mut().for_each(|i| self.redact_value(i)),
-            Value::Object(map) => map.values_mut().for_each(|v| self.redact_value(v)),
+            Value::Object(map) => {
+                let old = std::mem::take(map);
+                let mut masked = serde_json::Map::with_capacity(old.len());
+                for (k, mut v) in old {
+                    self.redact_value(&mut v);
+                    masked.insert(self.redact_str(&k), v);
+                }
+                *map = masked;
+            }
             _ => {}
         }
     }
@@ -233,6 +250,37 @@ mod tests {
         let red = Redactor::default()
             .with_secret_params(&procedure, &serde_json::json!({"code": 987654321}));
         assert_eq!(red.redact_str("code is 987654321"), "code is •••");
+    }
+
+    #[test]
+    fn redactor_replaces_a_number_that_exactly_matches_a_secret() {
+        // An all-digit secret (quoted default, or --param) comes back from
+        // exec stdout parsing as a JSON number, not a string.
+        let red = Redactor::new(vec!["987654321".to_string()]);
+        let mut v =
+            serde_json::json!({"code": 987654321, "other": 12345, "nested": [{"code": 987654321}]});
+        red.redact_value(&mut v);
+        assert_eq!(v["code"], "•••");
+        assert_eq!(v["other"], 12345);
+        assert_eq!(v["nested"][0]["code"], "•••");
+    }
+
+    #[test]
+    fn redactor_leaves_numbers_that_only_contain_a_secret_as_substring() {
+        let red = Redactor::new(vec!["987654321".to_string()]);
+        let mut v = serde_json::json!({"code": 1987654321});
+        red.redact_value(&mut v);
+        assert_eq!(v["code"], 1987654321);
+    }
+
+    #[test]
+    fn redactor_masks_secret_object_keys() {
+        let red = Redactor::new(vec!["production".to_string()]);
+        let mut v = serde_json::json!({"production": "x", "stage": "production"});
+        red.redact_value(&mut v);
+        assert!(v.get("production").is_none(), "secret key survived: {v}");
+        assert_eq!(v["•••"], "x");
+        assert_eq!(v["stage"], "•••");
     }
 
     #[test]
