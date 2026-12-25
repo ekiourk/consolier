@@ -156,7 +156,7 @@ impl App {
     pub fn open_view(&mut self, name: &str) {
         tracing::debug!(target: "ui", view = %name, "open view");
         if let Some(view) = self.find_view(name) {
-            let screen = Box::new(ViewScreen::new(view.clone()));
+            let screen = Box::new(ViewScreen::new(view.clone(), &self.redact));
             self.request_snapshot(&screen.view);
             self.screens.push(Screen::View(screen));
         }
@@ -175,8 +175,11 @@ impl App {
             return;
         }
         let p = p.clone();
-        self.screens
-            .push(Screen::Form(FormScreen::new(p.clone(), prefill)));
+        self.screens.push(Screen::Form(FormScreen::new(
+            p.clone(),
+            prefill,
+            &self.redact,
+        )));
         // Fire the live-choices fetches; results land as AppEvent::Choices.
         for param in &p.params {
             let Some(call) = param.choices_from.clone() else {
@@ -187,10 +190,11 @@ impl App {
             let deck = self.deck.clone();
             let profile = self.profile.clone();
             let registry = self.registry.clone();
+            let redact = self.redact.clone();
             let tx = self.events_tx.clone();
             tokio::spawn(async move {
                 let outcome =
-                    consolier_core::fetch_choices(&registry, &deck, &call, &profile).await;
+                    consolier_core::fetch_choices(&registry, &deck, &call, &profile, &redact).await;
                 let _ = tx.send(AppEvent::Choices {
                     procedure,
                     param,
@@ -217,8 +221,11 @@ impl App {
         let p = p.clone();
         let cancel = CancellationToken::new();
         self.cancel_run = Some(cancel.clone());
-        self.screens
-            .push(Screen::Run(RunScreen::new(&p, params.clone())));
+        self.screens.push(Screen::Run(RunScreen::new(
+            &p,
+            params.clone(),
+            &self.redact.clone().with_secret_params(&p, &params),
+        )));
 
         let (run_tx, mut run_rx) = tokio::sync::mpsc::unbounded_channel();
         let app_tx = self.events_tx.clone();
@@ -308,8 +315,11 @@ impl App {
         let redact = self.redact.clone();
         let tx = self.events_tx.clone();
         tokio::spawn(async move {
+            // Raw values for the TUI: logic (status asserts, highlighting,
+            // $selected) and row-action prefills need the real data; the
+            // view screen masks at draw time. (Headless `view` redacts.)
             let data =
-                consolier_core::snapshot_view(&registry, &deck, &view, &profile, &redact).await;
+                consolier_core::snapshot_view_raw(&registry, &deck, &view, &profile, &redact).await;
             let _ = tx.send(AppEvent::Snapshot {
                 view: view.name.clone(),
                 data,

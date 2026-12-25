@@ -26,7 +26,13 @@ Connections: `kubernetes` (context, namespace, kubeconfig), `postgres` (url),
 (endpoint, tls, descriptor_set). Relative `descriptor_set`/`ca_bundle` paths
 are deck-relative. Any string may use `${env:VAR}`, `${file:/path}`,
 `${cmd:command}`: consolier resolves them once at load and redacts them
-everywhere after.
+everywhere after. Redaction matches the secret text, each line of a
+multi-line secret, and its JSON-escaped form. Secrets — and lines inside
+multi-line secrets — shorter than four characters are not redacted:
+masking them would shred ordinary output, so use longer secrets. Other
+encodings (URL/base64 escaping, language-specific reprs such as
+Python's) are not covered. Object keys are not masked (that would
+misalign tables and rename report fields); don't use secrets as keys.
 
 ## Sections
 
@@ -47,7 +53,9 @@ tree, and row-aware `actions`.
   `size` is `"60%"` or a cell count; unsized nodes share the remainder.
 - widget `from` bindings are `source-name [| jq]`; the jq half sees
   `$selected`, the focused table's selected row index in the original
-  (pre-filter, pre-sort) source array.
+  (pre-filter, pre-sort) source array. Bindings run on the raw source
+  values (masking happens only when drawing), so a binding that slices
+  a secret — e.g. `.token[0:6]` — will show that piece.
 - widgets: `table` (columns, filter, sort, highlight `{when: jq-over-row,
   style: token}`), `keyvalue`, `log` (follow), `text`/`markdown`, `gauge`
   (max, label), `sparkline`/`chart` (history N, fed each refresh), `tree`,

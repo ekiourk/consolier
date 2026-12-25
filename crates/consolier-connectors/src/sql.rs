@@ -178,6 +178,7 @@ mod tests {
             timeout: None,
             emit: None,
             connections,
+            redact: Default::default(),
         };
         let payload = serde_json::json!({
             "conn": "db",
@@ -206,6 +207,7 @@ mod tests {
             timeout: None,
             emit: None,
             connections,
+            redact: Default::default(),
         };
         let payload = serde_json::json!({
             "conn": "db",

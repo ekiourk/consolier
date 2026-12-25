@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 
+use serde_json::Value;
+
 use crate::load::Deck;
-use crate::model::{LayoutNode, Procedure, Step, View, Widget};
+use crate::model::{LayoutNode, ParamType, Procedure, Step, View, Widget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -259,6 +261,20 @@ fn validate_procedure(deck: &Deck, p: &Procedure, ctx: &str, diags: &mut Vec<Dia
                 format!("param {:?}: invalid pattern {pattern:?}: {e}", param.name),
             ));
         }
+        // A bare number/bool as a secret default would sit unmaskable in
+        // reports and history (redaction is substring-based on strings).
+        if param.kind == ParamType::Secret
+            && let Some(default) = &param.default
+            && !matches!(default, Value::String(_))
+        {
+            diags.push(Diagnostic::error(
+                ctx,
+                format!(
+                    "param {:?}: secret defaults must be strings (quote the value)",
+                    param.name
+                ),
+            ));
+        }
         if let Some(call) = &param.choices_from {
             let kinds = call.call_kinds();
             if kinds.len() != 1 {
@@ -350,5 +366,63 @@ fn check_conn_ref(deck: &Deck, conn: Option<&str>, ctx: &str, diags: &mut Vec<Di
             ctx,
             format!("unknown connection {conn:?} (declare it in deck.yaml `connections`)"),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::load::LoadedSection;
+    use serde_json::json;
+
+    fn deck_with_procedure(procedure: serde_json::Value) -> Deck {
+        Deck {
+            root: "/dev/null".into(),
+            meta: serde_json::from_value(json!({"name": "t"})).unwrap(),
+            sections: vec![LoadedSection {
+                file: "test.yaml".into(),
+                section: serde_json::from_value(json!({
+                    "section": "S",
+                    "procedures": [procedure]
+                }))
+                .unwrap(),
+            }],
+        }
+    }
+
+    fn secret_default_diagnostics(default: serde_json::Value) -> Vec<Diagnostic> {
+        let deck = deck_with_procedure(json!({
+            "name": "p1",
+            "doc": "d",
+            "params": [{"name": "code", "type": "secret", "doc": "c", "default": default}],
+            "steps": [{"exec": {"cmd": ["true"]}}]
+        }));
+        validate(&deck)
+            .into_iter()
+            .filter(|d| d.severity == Severity::Error && d.message.contains("secret"))
+            .collect()
+    }
+
+    #[test]
+    fn secret_param_default_must_be_a_string() {
+        // A numeric default would sit in reports/history as a bare JSON
+        // number that substring redaction cannot mask.
+        let diags = secret_default_diagnostics(json!(987654321));
+        assert_eq!(
+            diags.len(),
+            1,
+            "expected one secret-default error, got {diags:?}"
+        );
+        assert!(
+            diags[0].message.contains("default"),
+            "message should name the default: {}",
+            diags[0].message
+        );
+    }
+
+    #[test]
+    fn secret_param_string_default_is_accepted() {
+        let diags = secret_default_diagnostics(json!("hunter2hunter"));
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
     }
 }

@@ -17,4 +17,4 @@ pub use report::{
 pub use runner::{RunEvent, RunOptions, Verdict, run_procedure};
 pub use secrets::{Redactor, resolve_refs};
 pub use section::{SectionEvent, SectionOptions, SectionReport, run_section};
-pub use view::{fetch_choices, snapshot_view};
+pub use view::{fetch_choices, snapshot_view, snapshot_view_raw};

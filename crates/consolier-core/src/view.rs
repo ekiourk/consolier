@@ -14,6 +14,26 @@ pub async fn snapshot_view(
     profile: &Value,
     redact: &crate::secrets::Redactor,
 ) -> IndexMap<String, Value> {
+    let mut out = snapshot_view_raw(registry, deck, view, profile, redact).await;
+    for value in out.values_mut() {
+        redact.redact_value(value);
+    }
+    out
+}
+
+/// Fetch every source once and keep the values RAW. The TUI needs the
+/// real values for row actions, `$selected`, status asserts and
+/// highlighting — it masks at draw time instead. `redact` is only used
+/// for the connectors' call context (e.g. plugin stderr), never applied
+/// to the returned values. Headless `consolier view` uses
+/// [`snapshot_view`], which redacts.
+pub async fn snapshot_view_raw(
+    registry: &Registry,
+    deck: &Deck,
+    view: &View,
+    profile: &Value,
+    redact: &crate::secrets::Redactor,
+) -> IndexMap<String, Value> {
     let ctx = json!({
         "profile": profile,
         "env": std::env::vars().map(|(k, v)| (k, Value::String(v)))
@@ -23,12 +43,11 @@ pub async fn snapshot_view(
     let started = std::time::Instant::now();
     let mut out = IndexMap::new();
     for (name, call) in &view.sources {
-        let mut value = run_source(registry, deck, call, &ctx).await;
-        redact.redact_value(&mut value);
+        let value = run_source(registry, deck, call, &ctx, redact).await;
         if let Some(err) = value.get("error").and_then(Value::as_str)
             && value.get("success") == Some(&Value::Bool(false))
         {
-            tracing::warn!(target: "view", view = %view.name, source = %name, "{err}");
+            tracing::warn!(target: "view", view = %view.name, source = %name, "{}", redact.redact_str(err));
         }
         out.insert(name.clone(), value);
     }
@@ -54,6 +73,7 @@ async fn run_source(
     deck: &Deck,
     call: &consolier_spec::Call,
     ctx: &Value,
+    redact: &crate::secrets::Redactor,
 ) -> Value {
     let Some((kind, mut payload)) = source_payload(call) else {
         return json!({"success": false, "error": "source has no connector call"});
@@ -69,6 +89,7 @@ async fn run_source(
         timeout: Some(std::time::Duration::from_secs(30)),
         emit: None,
         connections: deck.meta.connections.clone(),
+        redact: redact.clone(),
     };
     let result = match connector.execute(payload, &call_ctx).await {
         Ok(v) => v,
@@ -96,19 +117,21 @@ pub async fn fetch_choices(
     deck: &Deck,
     call: &consolier_spec::Call,
     profile: &Value,
+    redact: &crate::secrets::Redactor,
 ) -> Result<Vec<String>, String> {
     let ctx = json!({
         "profile": profile,
         "env": std::env::vars().map(|(k, v)| (k, Value::String(v)))
             .collect::<serde_json::Map<String, Value>>(),
     });
-    let value = run_source(registry, deck, call, &ctx).await;
+    let value = run_source(registry, deck, call, &ctx, redact).await;
     if value.get("success").and_then(Value::as_bool) == Some(false) {
-        let err = value
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("choices call failed")
-            .to_string();
+        let err = redact.redact_str(
+            value
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("choices call failed"),
+        );
         tracing::warn!(target: "choices", "{err}");
         return Err(err);
     }
@@ -128,6 +151,9 @@ pub async fn fetch_choices(
         },
         other => vec![other.clone()],
     };
+    // Options stay RAW: they are values the form will submit, and masking
+    // them here would submit "•••" in place of the real choice. The form
+    // masks at display time instead. (Error messages above are redacted.)
     let options: Vec<String> = items
         .into_iter()
         .map(|v| match v {
@@ -172,12 +198,95 @@ mod tests {
         }
     }
 
+    struct SecretExec;
+    #[async_trait::async_trait]
+    impl Connector for SecretExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _p: Value, _c: &CallCtx) -> Result<Value, ConnectorError> {
+            Ok(json!({"success": true,
+                "json": ["sshd.service", "CHOICESECRET99"],
+                "stdout": "raw\n"}))
+        }
+    }
+
+    struct FailingExec;
+    #[async_trait::async_trait]
+    impl Connector for FailingExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _p: Value, _c: &CallCtx) -> Result<Value, ConnectorError> {
+            Ok(json!({"success": false,
+                "error": "lookup failed for CHOICESECRET99"}))
+        }
+    }
+
+    fn secret_redactor() -> crate::secrets::Redactor {
+        crate::secrets::Redactor::new(vec!["CHOICESECRET99".to_string()])
+    }
+
     fn deck() -> consolier_spec::Deck {
         consolier_spec::Deck {
             root: "/dev/null".into(),
             meta: serde_json::from_value(json!({"name": "t"})).unwrap(),
             sections: vec![],
         }
+    }
+
+    struct SecretSourceExec;
+    #[async_trait::async_trait]
+    impl Connector for SecretSourceExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _p: Value, _c: &CallCtx) -> Result<Value, ConnectorError> {
+            Ok(json!({"success": true, "stdout": "stage production\n"}))
+        }
+    }
+
+    fn secret_view() -> consolier_spec::View {
+        serde_json::from_value(json!({
+            "name": "V",
+            "sources": {"x": {"exec": {"cmd": ["x"]}}},
+            "layout": {"widget": {"type": "text", "from": "x"}}
+        }))
+        .unwrap()
+    }
+
+    fn production_redactor() -> crate::secrets::Redactor {
+        crate::secrets::Redactor::new(vec!["production".to_string()])
+    }
+
+    #[tokio::test]
+    async fn snapshot_view_raw_keeps_source_values_unredacted_for_the_tui() {
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(SecretSourceExec));
+        let out = super::snapshot_view_raw(
+            &registry,
+            &deck(),
+            &secret_view(),
+            &json!({}),
+            &production_redactor(),
+        )
+        .await;
+        assert_eq!(out["x"]["stdout"], "stage production\n");
+    }
+
+    #[tokio::test]
+    async fn snapshot_view_still_redacts_source_values_for_headless_output() {
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(SecretSourceExec));
+        let out = super::snapshot_view(
+            &registry,
+            &deck(),
+            &secret_view(),
+            &json!({}),
+            &production_redactor(),
+        )
+        .await;
+        assert_eq!(out["x"]["stdout"], "stage •••\n");
     }
 
     #[tokio::test]
@@ -187,9 +296,15 @@ mod tests {
         let call: consolier_spec::Call =
             serde_json::from_value(json!({"exec": {"cmd": ["x"]}, "transform": ".json[].unit"}))
                 .unwrap();
-        let out = fetch_choices(&registry, &deck(), &call, &json!({}))
-            .await
-            .unwrap();
+        let out = fetch_choices(
+            &registry,
+            &deck(),
+            &call,
+            &json!({}),
+            &crate::secrets::Redactor::default(),
+        )
+        .await
+        .unwrap();
         assert_eq!(out, vec!["sshd.service", "cron.service"]);
     }
 
@@ -199,10 +314,43 @@ mod tests {
         registry.register(std::sync::Arc::new(FakeExec));
         let call: consolier_spec::Call =
             serde_json::from_value(json!({"exec": {"cmd": ["x"]}})).unwrap();
-        let out = fetch_choices(&registry, &deck(), &call, &json!({}))
-            .await
-            .unwrap();
+        let out = fetch_choices(
+            &registry,
+            &deck(),
+            &call,
+            &json!({}),
+            &crate::secrets::Redactor::default(),
+        )
+        .await
+        .unwrap();
         // .json is an array of objects: stringified as JSON.
         assert_eq!(out[0], "{\"unit\":\"sshd.service\"}");
+    }
+
+    #[tokio::test]
+    async fn fetch_choices_returns_raw_options_so_they_can_be_submitted() {
+        // Options are values, not display text: redacting them here would
+        // make the form submit "•••" instead of the real option. Masking
+        // is the form's job at render time; errors stay redacted (below).
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(SecretExec));
+        let call: consolier_spec::Call =
+            serde_json::from_value(json!({"exec": {"cmd": ["x"]}})).unwrap();
+        let out = fetch_choices(&registry, &deck(), &call, &json!({}), &secret_redactor())
+            .await
+            .unwrap();
+        assert_eq!(out, vec!["sshd.service", "CHOICESECRET99"]);
+    }
+
+    #[tokio::test]
+    async fn fetch_choices_redacts_secrets_in_error_messages() {
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(FailingExec));
+        let call: consolier_spec::Call =
+            serde_json::from_value(json!({"exec": {"cmd": ["x"]}})).unwrap();
+        let err = fetch_choices(&registry, &deck(), &call, &json!({}), &secret_redactor())
+            .await
+            .unwrap_err();
+        assert_eq!(err, "lookup failed for •••");
     }
 }

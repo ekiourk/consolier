@@ -14,6 +14,10 @@ pub struct CallCtx {
     /// full result value at the end.
     pub emit: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     pub connections: IndexMap<String, Connection>,
+    /// Redactor for this call, including any secret-typed params of the
+    /// running procedure. Connectors that surface raw output anywhere
+    /// (notably plugin stderr) must apply it.
+    pub redact: crate::secrets::Redactor,
 }
 
 impl CallCtx {

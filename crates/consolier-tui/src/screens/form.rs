@@ -1,3 +1,4 @@
+use consolier_core::Redactor;
 use consolier_spec::{ParamType, Procedure};
 use indexmap::IndexMap;
 use ratatui::Frame;
@@ -47,10 +48,17 @@ pub struct FormScreen {
     fields: Vec<Field>,
     state: TableState,
     error: Option<String>,
+    /// Display-only masking: field values stay raw for submission, but a
+    /// choice whose value is a known secret is shown masked.
+    redact: Redactor,
 }
 
 impl FormScreen {
-    pub fn new(procedure: Procedure, prefill: &IndexMap<String, String>) -> Self {
+    pub fn new(
+        procedure: Procedure,
+        prefill: &IndexMap<String, String>,
+        redact: &Redactor,
+    ) -> Self {
         let fields = procedure
             .params
             .iter()
@@ -79,6 +87,7 @@ impl FormScreen {
             fields,
             state,
             error: None,
+            redact: redact.clone(),
         }
     }
 
@@ -221,12 +230,14 @@ impl FormScreen {
                 // A visible cursor on the focused field: the form edits by
                 // simply typing, and the screen must say so.
                 let cursor = if i == selected_index { "▌" } else { "" };
-                let value = format!("{}{cursor}{}", mask(f), hint);
+                let value = format!("{}{cursor}{}", mask(f, &self.redact), hint);
+                let error_text = self
+                    .redact
+                    .redact_str(f.error.as_deref().unwrap_or_default());
                 let mut row = Row::new([
                     Cell::from(label).style(theme::title_style()),
                     Cell::from(value),
-                    Cell::from(f.error.clone().unwrap_or_default())
-                        .style(theme::token_style("fail")),
+                    Cell::from(error_text).style(theme::token_style("fail")),
                 ]);
                 if f.error.is_some() {
                     row = row.style(theme::token_style("fail"));
@@ -256,17 +267,28 @@ impl FormScreen {
         )));
         frame.render_stateful_widget(table, main, &mut self.state);
 
-        let doc_text = self
+        let (doc_text, generated) = match self
             .fields
             .get(self.selected())
             .and_then(|f| f.spec.doc.clone())
             .or_else(|| self.procedure.doc.clone())
-            .unwrap_or_else(|| {
+        {
+            Some(d) => (d, false),
+            None => (
                 self.fields
                     .get(self.selected())
                     .map(|f| synthesized_doc(&f.spec))
-                    .unwrap_or_default()
-            });
+                    .unwrap_or_default(),
+                true,
+            ),
+        };
+        // The synthesized doc quotes defaults/choices from the spec;
+        // mask known secrets in what is generated, leave authored docs be.
+        let doc_text = if generated {
+            self.redact.redact_str(&doc_text)
+        } else {
+            doc_text
+        };
         frame.render_widget(
             Paragraph::new(doc_text)
                 .wrap(Wrap { trim: false })
@@ -287,11 +309,13 @@ impl FormScreen {
     }
 }
 
-fn mask(f: &Field) -> String {
+fn mask(f: &Field, redact: &Redactor) -> String {
     if matches!(f.kind(), ParamType::Secret) {
         "•".repeat(f.text.len())
     } else {
-        f.text.clone()
+        // Display only: a choice whose raw value is a known secret stays
+        // submittable (it lives raw in `text`) but is shown masked.
+        redact.redact_str(&f.text)
     }
 }
 

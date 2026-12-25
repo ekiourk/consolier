@@ -2,8 +2,8 @@
 
 use std::path::Path;
 
-use consolier_plugin::PluginHandle;
 use consolier_plugin::proto::ExecuteParams;
+use consolier_plugin::{PluginHandle, Redactor};
 use serde_json::json;
 
 fn echo_bin() -> &'static Path {
@@ -12,7 +12,7 @@ fn echo_bin() -> &'static Path {
 
 #[tokio::test]
 async fn handshake_describe_and_say() {
-    let handle = PluginHandle::spawn("echo", echo_bin())
+    let handle = PluginHandle::spawn("echo", echo_bin(), Redactor::default())
         .await
         .expect("spawn");
     assert_eq!(handle.manifest.name, "echo");
@@ -39,7 +39,7 @@ async fn handshake_describe_and_say() {
 
 #[tokio::test]
 async fn streaming_lines_arrive_in_order() {
-    let handle = PluginHandle::spawn("echo", echo_bin())
+    let handle = PluginHandle::spawn("echo", echo_bin(), Redactor::default())
         .await
         .expect("spawn");
     let mut lines = Vec::new();
@@ -63,7 +63,7 @@ async fn streaming_lines_arrive_in_order() {
 
 #[tokio::test]
 async fn errors_come_back_as_errors() {
-    let handle = PluginHandle::spawn("echo", echo_bin())
+    let handle = PluginHandle::spawn("echo", echo_bin(), Redactor::default())
         .await
         .expect("spawn");
     let err = handle
@@ -84,7 +84,7 @@ async fn errors_come_back_as_errors() {
 #[tokio::test]
 async fn concurrent_requests_are_multiplexed() {
     let handle = std::sync::Arc::new(
-        PluginHandle::spawn("echo", echo_bin())
+        PluginHandle::spawn("echo", echo_bin(), Redactor::default())
             .await
             .expect("spawn"),
     );

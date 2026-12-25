@@ -98,20 +98,42 @@ pub struct Permissions {
     pub connectors: Vec<String>,
 }
 
+/// Plugin-supplied text made safe to print: control and invisible
+/// characters (ANSI escapes, newlines, bidi overrides) are shown escaped, so
+/// a manifest cannot erase, hide, or fake lines of the approval review.
+pub fn printable(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '"' | '\'' => out.push(c),
+            _ => out.extend(c.escape_debug()),
+        }
+    }
+    out
+}
+
 impl Permissions {
+    /// One line per kind of permission, safe to print (see [`printable`]).
     pub fn describe(&self) -> String {
+        let list = |items: &[String]| {
+            items
+                .iter()
+                .map(|i| printable(i))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         let mut parts = Vec::new();
         if !self.network.is_empty() {
-            parts.push(format!("network: {}", self.network.join(", ")));
+            parts.push(format!("network: {}", list(&self.network)));
         }
         if !self.fs.is_empty() {
-            parts.push(format!("fs: {}", self.fs.join(", ")));
+            parts.push(format!("fs: {}", list(&self.fs)));
         }
         if self.exec {
             parts.push("exec: may run commands".into());
         }
         if !self.connectors.is_empty() {
-            parts.push(format!("connectors: {}", self.connectors.join(", ")));
+            parts.push(format!("connectors: {}", list(&self.connectors)));
         }
         if parts.is_empty() {
             parts.push("none declared".into());
