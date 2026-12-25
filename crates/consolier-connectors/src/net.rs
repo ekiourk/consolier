@@ -95,7 +95,13 @@ async fn tls(target: &str) -> Value {
         Ok(n) => n,
         Err(e) => return json!({"success": false, "error": format!("bad server name: {e}")}),
     };
-    let config = rustls::ClientConfig::builder()
+    let builder = match rustls::ClientConfig::builder_with_provider(Arc::new(ring_provider()))
+        .with_safe_default_protocol_versions()
+    {
+        Ok(b) => b,
+        Err(e) => return json!({"success": false, "error": format!("tls setup: {e}")}),
+    };
+    let config = builder
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoVerify))
         .with_no_client_auth();
@@ -132,6 +138,14 @@ async fn tls(target: &str) -> Value {
     }
 }
 
+/// rustls deprecates its ring provider for lacking post-quantum algorithms.
+/// This probe only reads the server's certificate and sends no data, so ring
+/// is enough and avoids building a second crypto library.
+#[allow(deprecated)]
+fn ring_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 #[derive(Debug)]
 struct NoVerify;
 
@@ -163,7 +177,7 @@ impl rustls::client::danger::ServerCertVerifier for NoVerify {
         Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
     }
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        ring_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
