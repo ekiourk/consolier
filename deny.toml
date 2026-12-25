@@ -7,6 +7,15 @@ allow = [
 
 [advisories]
 yanked = "deny"
+ignore = [
+  # Reachable only by opening a crafted SQLite file together with its -wal
+  # file. The fix needs sqlx 0.9, which requires Rust 1.94.
+  # Remove when sqlx is upgraded.
+  { id = "RUSTSEC-2026-0459", reason = "needs sqlx 0.9 (Rust 1.94); only crafted local SQLite files" },
+  # Affects kube's `openssl-tls` connector. We build kube with `rustls-tls`
+  # only. Remove when kube is upgraded to 4.2.1, 5.2.0 or later.
+  { id = "RUSTSEC-2026-0600", reason = "openssl-tls is not enabled" },
+]
 
 [bans]
 multiple-versions = "allow"

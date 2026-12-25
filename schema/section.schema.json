@@ -179,7 +179,7 @@
       ]
     },
     "Duration": {
-      "description": "humantime duration, e.g. \"5s\", \"2m30s\", \"1h\"",
+      "description": "duration, e.g. \"5s\", \"2m30s\", \"1h\"",
       "type": "string"
     },
     "ExecCall": {
@@ -699,7 +699,7 @@
       ]
     },
     "Refresh": {
-      "description": "\"manual\" or a humantime duration, e.g. \"5s\"",
+      "description": "\"manual\" or a duration, e.g. \"5s\"",
       "type": "string"
     },
     "Retry": {

@@ -8,7 +8,7 @@ default-members = ["crates/consolier"]
 [workspace.package]
 version = "1.0.0-rc.1"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
@@ -16,7 +16,6 @@ anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 clap_mangen = "0.2"
 glob = "0.3"
-humantime = "2"
 indexmap = { version = "2", features = ["serde"] }
 insta = "1"
 jaq-core = "2"

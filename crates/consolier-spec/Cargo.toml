@@ -8,7 +8,6 @@ license.workspace = true
 
 [dependencies]
 glob = { workspace = true }
-humantime = { workspace = true }
 indexmap = { workspace = true }
 schemars = { workspace = true }
 regex-lite = { workspace = true }

@@ -15,7 +15,7 @@ minisign signature too when `minisign` is on your PATH. The signing key:
 RWRdK3kFAxrzQXq9OTTXSqw6if1IJ9HW2BXdKONDdTpPiWM3yX3nL30R
 ```
 
-Or from source: `cargo install --path crates/consolier` (Rust ≥ 1.85).
+Or from source: `cargo install --path crates/consolier` (Rust ≥ 1.88).
 
 ## Your first deck
 
