@@ -4,9 +4,30 @@ use async_trait::async_trait;
 use consolier_core::{CallCtx, Connector, ConnectorError};
 use consolier_spec::ExecCall;
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 
 pub struct ExecConnector;
+
+/// Read a child's output to its end, streaming each line. Bytes that are not
+/// UTF-8 become U+FFFD: stopping there would lose the rest of the output and
+/// block the child once the pipe fills.
+async fn read_output(pipe: impl AsyncRead + Unpin, ctx: &CallCtx) -> std::io::Result<String> {
+    let mut reader = BufReader::new(pipe);
+    let mut output = String::new();
+    let mut raw = Vec::new();
+    while reader.read_until(b'\n', &mut raw).await? > 0 {
+        let line = match raw.strip_suffix(b"\n") {
+            Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
+            None => &raw,
+        };
+        let line = String::from_utf8_lossy(line);
+        ctx.emit_line(&*line);
+        output.push_str(&line);
+        output.push('\n');
+        raw.clear();
+    }
+    Ok(output)
+}
 
 #[async_trait]
 impl Connector for ExecConnector {
@@ -44,46 +65,39 @@ impl Connector for ExecConnector {
             .spawn()
             .map_err(|e| ConnectorError::Failed(format!("exec {:?}: {e}", argv[0])))?;
 
-        if let (Some(text), Some(mut stdin)) = (&call.stdin, child.stdin.take()) {
-            let text = text.clone();
-            let _ = stdin.write_all(text.as_bytes()).await;
-        }
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().expect("piped");
+        let stderr = child.stderr.take().expect("piped");
+        let feed = async {
+            if let (Some(text), Some(mut stdin)) = (&call.stdin, stdin) {
+                // A command may exit without reading all its input.
+                let _ = stdin.write_all(text.as_bytes()).await;
+            }
+        };
 
-        let mut stdout_lines = BufReader::new(child.stdout.take().expect("piped")).lines();
-        let mut stderr_lines = BufReader::new(child.stderr.take().expect("piped")).lines();
-        let mut stdout = String::new();
-        let mut stderr = String::new();
-        let mut stdout_done = false;
-        let mut stderr_done = false;
-
-        while !(stdout_done && stderr_done) {
-            tokio::select! {
-                line = stdout_lines.next_line(), if !stdout_done => match line {
-                    Ok(Some(line)) => {
-                        ctx.emit_line(&line);
-                        stdout.push_str(&line);
-                        stdout.push('\n');
-                    }
-                    _ => stdout_done = true,
-                },
-                line = stderr_lines.next_line(), if !stderr_done => match line {
-                    Ok(Some(line)) => {
-                        ctx.emit_line(&line);
-                        stderr.push_str(&line);
-                        stderr.push('\n');
-                    }
-                    _ => stderr_done = true,
-                },
-                _ = ctx.cancel.cancelled() => {
-                    let _ = child.kill().await;
-                    return Err(ConnectorError::Cancelled);
+        // Input, output and exit are handled together: a command can block on
+        // any of them until another one moves.
+        let finished = {
+            let finish = async {
+                tokio::try_join!(
+                    read_output(stdout, ctx),
+                    read_output(stderr, ctx),
+                    child.wait()
+                )
+            };
+            tokio::pin!(feed, finish);
+            let mut feeding = true;
+            loop {
+                tokio::select! {
+                    result = &mut finish => break Some(result),
+                    _ = &mut feed, if feeding => feeding = false,
+                    _ = ctx.cancel.cancelled() => break None,
                 }
             }
-        }
-
-        let status = tokio::select! {
-            status = child.wait() => status.map_err(|e| ConnectorError::Failed(e.to_string()))?,
-            _ = ctx.cancel.cancelled() => {
+        };
+        let (stdout, stderr, status) = match finished {
+            Some(result) => result.map_err(|e| ConnectorError::Failed(e.to_string()))?,
+            None => {
                 let _ = child.kill().await;
                 return Err(ConnectorError::Cancelled);
             }
