@@ -123,7 +123,12 @@ enum PluginCmd {
         repo: RepoArgs,
     },
     /// Review a plugin's declared permissions and allow it to run.
-    Approve { name: String },
+    Approve {
+        name: String,
+        /// Skip the confirmation prompt.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Installed and approved plugins.
     List,
 }
@@ -374,7 +379,7 @@ async fn cmd_plugin(cmd: PluginCmd) -> anyhow::Result<ExitCode> {
             println!("mirrored {files} file(s) into {}", dir.display());
             Ok(ExitCode::SUCCESS)
         }
-        PluginCmd::Approve { name } => {
+        PluginCmd::Approve { name, yes } => {
             let Some(binary) = consolier_plugin::PluginManager::find_binary(&name) else {
                 anyhow::bail!(
                     "plugin {name:?} is not installed (no consolier-plugin-{name} found)"
@@ -395,6 +400,20 @@ declared permissions:
                 binary.display(),
                 handle.manifest.permissions.describe(),
             );
+            if !yes {
+                use std::io::Write;
+                print!("approve {name}? [y/N] ");
+                let _ = std::io::stdout().flush();
+                let mut answer = String::new();
+                let _ = std::io::stdin().read_line(&mut answer);
+                match answer.trim().to_ascii_lowercase().as_str() {
+                    "y" | "yes" => {}
+                    _ => {
+                        println!("not approved");
+                        return Ok(ExitCode::FAILURE);
+                    }
+                }
+            }
             let path = consolier_plugin::approve_plugin(&name)?;
             println!("approved (recorded in {})", path.display());
             Ok(ExitCode::SUCCESS)

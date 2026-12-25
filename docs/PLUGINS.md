@@ -24,7 +24,9 @@ A step or view source calls it:
 ```
 
 Before the first use on a machine, the operator reviews the plugin's declared
-permissions: `consolier plugin approve <name>`.
+permissions and confirms: `consolier plugin approve <name>` prompts
+`[y/N]` (anything but `y`/`yes`, including EOF, refuses); pass `--yes`
+to skip the prompt in automation.
 
 ## The protocol (v1)
 
