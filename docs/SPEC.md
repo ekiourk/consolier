@@ -26,7 +26,10 @@ Connections: `kubernetes` (context, namespace, kubeconfig), `postgres` (url),
 (endpoint, tls, descriptor_set). Relative `descriptor_set`/`ca_bundle` paths
 are deck-relative. Any string may use `${env:VAR}`, `${file:/path}`,
 `${cmd:command}`: consolier resolves them once at load and redacts them
-everywhere after.
+everywhere after. Redaction matches the secret text, each line of a
+multi-line secret, and its JSON-escaped form. Secrets — and lines inside
+multi-line secrets — shorter than four characters are not redacted:
+masking them would shred ordinary output, so use longer secrets.
 
 ## Sections
 

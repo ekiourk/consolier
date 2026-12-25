@@ -67,6 +67,19 @@ fn resolve_one(kind: &str, arg: &str) -> Result<String, String> {
     }
 }
 
+/// Push `s` and its JSON-escaped form (the shape a secret takes inside
+/// JSON text — jq errors, plugin request logs) if they differ.
+fn push_with_escaped(v: &mut Vec<String>, s: &str) {
+    v.push(s.to_string());
+    let encoded = serde_json::to_string(s).unwrap_or_else(|_| s.to_string());
+    if encoded.len() >= 2 {
+        let escaped = &encoded[1..encoded.len() - 1];
+        if escaped.len() >= 4 && escaped != s {
+            v.push(escaped.to_string());
+        }
+    }
+}
+
 /// Replaces every known secret with `•••` in strings, values, and lines.
 #[derive(Clone, Default)]
 pub struct Redactor(Vec<String>);
@@ -85,10 +98,10 @@ impl Redactor {
             for line in secret.lines() {
                 let line = line.trim_end_matches('\r');
                 if line.len() >= 4 {
-                    v.push(line.to_string());
+                    push_with_escaped(&mut v, line);
                 }
             }
-            v.push(secret);
+            push_with_escaped(&mut v, &secret);
         }
         v.sort();
         v.dedup();
@@ -122,6 +135,10 @@ impl Redactor {
             .filter(|p| p.kind == consolier_spec::ParamType::Secret)
             .filter_map(|p| match params.get(&p.name) {
                 Some(Value::String(s)) => Some(s.clone()),
+                // A numeric/bool secret default arrives as a JSON scalar;
+                // register its textual form so occurrences are masked.
+                Some(Value::Number(n)) => Some(n.to_string()),
+                Some(Value::Bool(b)) => Some(b.to_string()),
                 _ => None,
             })
             .collect();
@@ -191,6 +208,31 @@ mod tests {
             red.redact_str("x ALPHASECRETLINE\nBETASECRETLINE y"),
             "x ••• y"
         );
+    }
+
+    #[test]
+    fn redactor_replaces_json_escaped_secret_forms() {
+        // Secrets containing quotes/backslashes/newlines appear escaped
+        // inside JSON text (jq errors, plugin request logs) — the raw
+        // form no longer matches there.
+        let red = Redactor::new(vec!["quo\"te-secret99".to_string()]);
+        assert_eq!(
+            red.redact_str(r#"{"token":"quo\"te-secret99"}"#),
+            r#"{"token":"•••"}"#
+        );
+    }
+
+    #[test]
+    fn with_secret_params_registers_numeric_secret_values() {
+        let procedure: consolier_spec::Procedure = serde_json::from_value(serde_json::json!({
+            "name": "p",
+            "steps": [{"exec": {"cmd": ["true"]}}],
+            "params": [{"name": "code", "type": "secret", "default": 987654321}]
+        }))
+        .unwrap();
+        let red = Redactor::default()
+            .with_secret_params(&procedure, &serde_json::json!({"code": 987654321}));
+        assert_eq!(red.redact_str("code is 987654321"), "code is •••");
     }
 
     #[test]

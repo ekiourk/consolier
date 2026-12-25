@@ -68,3 +68,126 @@ impl Connector for PluginRouter {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::PluginHandle;
+    use consolier_core::Redactor;
+    use std::sync::{Arc, Mutex as StdMutex};
+    use std::time::{Duration, Instant};
+
+    #[derive(Clone, Default)]
+    struct SharedBuf(Arc<StdMutex<Vec<u8>>>);
+
+    impl SharedBuf {
+        fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
+
+    impl std::io::Write for SharedBuf {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// /bin/sh fake plugin: logs the raw execute request line to stderr.
+    fn fake_plugin(dir: &std::path::Path) -> std::path::PathBuf {
+        let script = r##"#!/bin/sh
+printf '%s\n' '{"protocol":"consolier-plugin","protocol_version":1,"features":[]}'
+IFS= read -r _hello
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"execute"'*)
+      printf 'REQ %s\n' "$line" >&2
+      printf '{"id":%s,"result":{"success":true}}\n' "$id"
+      ;;
+    *'"method":"describe"'*)
+      printf '{"id":%s,"result":{"name":"peek","version":"0.1.0","protocol_version":1,"connectors":[{"name":"peek","ops":["say"]}],"permissions":{"network":[],"fs":[],"exec":false,"connectors":[]}}}\n' "$id"
+      ;;
+    *'"method":"shutdown"'*)
+      exit 0
+      ;;
+  esac
+done
+"##;
+        let path = dir.join("consolier-plugin-peek");
+        std::fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    #[tokio::test]
+    async fn router_teaches_plugin_the_call_redactor_before_execute() {
+        // Deleting the add_redactor call in `execute` must fail this test.
+        let logs = SharedBuf::default();
+        let writer_logs = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_writer(move || writer_logs.clone())
+            .finish();
+        let _ = tracing::subscriber::set_global_default(subscriber);
+
+        let dir = std::env::temp_dir().join(format!(
+            "consolier-plugin-router-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let binary = fake_plugin(&dir);
+
+        let handle = PluginHandle::spawn("peek", &binary, Redactor::default())
+            .await
+            .expect("spawn");
+        let manager = Arc::new(PluginManager::new(Redactor::default()));
+        manager
+            .insert_live("peek".to_string(), Arc::new(handle))
+            .await;
+        let router = PluginRouter::new(manager, ["peek".to_string()]);
+        let secret = "quo\"te-secret99";
+        let ctx = CallCtx {
+            cancel: tokio_util::sync::CancellationToken::new(),
+            timeout: None,
+            emit: None,
+            connections: Default::default(),
+            redact: Redactor::new(vec![secret.to_string()]),
+        };
+        let out = router
+            .execute(
+                serde_json::json!({"plugin": "peek", "op": "say", "request": {"token": secret}}),
+                &ctx,
+            )
+            .await
+            .expect("router execute");
+        assert_eq!(out["success"], true);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if logs.text().contains("•••") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let text = logs.text();
+        assert!(
+            text.contains("REQ") && text.contains("•••"),
+            "expected a redacted REQ log line: {text:?}"
+        );
+        assert!(
+            !text.contains(secret) && !text.contains(r#"quo\"te-secret99"#),
+            "plugin stderr leaked the secret (raw or JSON-escaped): {text:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

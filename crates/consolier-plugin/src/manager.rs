@@ -101,4 +101,11 @@ impl PluginManager {
         live.insert(name.to_string(), handle.clone());
         Ok(handle)
     }
+
+    /// Test seam: seed a live handle so router tests need no PATH lookup
+    /// (mutating PATH from a test is not possible without unsafe code).
+    #[cfg(test)]
+    pub(crate) async fn insert_live(&self, name: String, handle: Arc<PluginHandle>) {
+        self.live.lock().await.insert(name, handle);
+    }
 }
