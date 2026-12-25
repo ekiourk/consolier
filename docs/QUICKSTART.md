@@ -8,8 +8,11 @@ From a release (Linux x86_64, macOS arm64):
 curl -fsSL https://raw.githubusercontent.com/ekiourk/consolier/master/scripts/install.sh | sh
 ```
 
-The installer checks the sha256 of what it downloads, and verifies the
-minisign signature too when `minisign` is on your PATH. The signing key:
+The installer checks the sha256 of what it downloads, and stops if the
+checksum is missing or wrong. When `minisign` is on your PATH it also requires
+a valid signature. Without `minisign` it warns that the signature was not
+checked and continues, so install `minisign` first if you want that check. The
+signing key:
 
 ```
 RWRdK3kFAxrzQXq9OTTXSqw6if1IJ9HW2BXdKONDdTpPiWM3yX3nL30R

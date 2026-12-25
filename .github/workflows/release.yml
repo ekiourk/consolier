@@ -21,6 +21,12 @@ jobs:
     env:
       MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
     steps:
+      - name: require the signing key
+        run: |
+          if [ -z "$MINISIGN_SECRET_KEY" ]; then
+            echo "::error::MINISIGN_SECRET_KEY is not set; refusing to build an unsigned release"
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -36,7 +42,6 @@ jobs:
       - if: runner.os == 'Linux'
         run: target/${{ matrix.target }}/release/consolier man-page > consolier.1
       - name: sign (minisign)
-        if: env.MINISIGN_SECRET_KEY != ''
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get install -y minisign
@@ -46,6 +51,9 @@ jobs:
           printf '%s\n' "$MINISIGN_SECRET_KEY" > minisign.key
           minisign -S -s minisign.key -m ${{ matrix.artifact }}.tar.gz
           rm minisign.key
+          # The installer rejects anything its embedded key does not verify.
+          pub=$(sed -n 's/^MINISIGN_PUB="\(.*\)"$/\1/p' scripts/install.sh)
+          minisign -Vm ${{ matrix.artifact }}.tar.gz -P "$pub"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
@@ -54,7 +62,7 @@ jobs:
             ${{ matrix.artifact }}.tar.gz.sha256
             ${{ matrix.artifact }}.tar.gz.minisig
             consolier.1
-          if-no-files-found: warn
+          if-no-files-found: error
 
   publish:
     needs: build
@@ -63,6 +71,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
+      - name: require every release file
+        run: |
+          for artifact in consolier-x86_64-linux consolier-aarch64-macos; do
+            for file in "$artifact.tar.gz" "$artifact.tar.gz.sha256" "$artifact.tar.gz.minisig"; do
+              [ -s "$file" ] || { echo "::error::missing release file: $file"; exit 1; }
+            done
+          done
+          [ -s consolier.1 ] || { echo "::error::missing release file: consolier.1"; exit 1; }
       - uses: softprops/action-gh-release@v2
         with:
           files: |
@@ -70,4 +86,5 @@ jobs:
             consolier-*.sha256
             consolier-*.minisig
             consolier.1
+          fail_on_unmatched_files: true
           generate_release_notes: true
