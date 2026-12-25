@@ -151,22 +151,7 @@ pub async fn run_procedure(
     let started = Instant::now();
     tracing::info!(target: "run", procedure = %procedure.name, "started");
     // Secret-typed param values are redacted alongside `${...}` refs.
-    let mut redact_extra = Vec::new();
-    for p in &procedure.params {
-        if p.kind == consolier_spec::ParamType::Secret
-            && let Some(Value::String(s)) = opts.params.get(&p.name)
-        {
-            redact_extra.push(s.clone());
-        }
-    }
-    if !redact_extra.is_empty() {
-        let mut all = redact_extra;
-        opts.redact = {
-            let old = std::mem::take(&mut opts.redact);
-            all.extend(old.into_inner());
-            crate::secrets::Redactor::new(all)
-        };
-    }
+    opts.redact = opts.redact.with_secret_params(procedure, &opts.params);
     let mut ctx = json!({
         "params": opts.params,
         "steps": {},
@@ -200,17 +185,24 @@ pub async fn run_procedure(
         );
 
         let step_started = Instant::now();
-        let (mut v, message, mut result) =
-            run_step(registry, deck, step, &ctx, &opts, deadline).await;
-        if let Some(result) = &mut result {
-            opts.redact.redact_value(result);
-        }
+        let (mut v, message, result) = run_step(registry, deck, step, &ctx, &opts, deadline).await;
         let message = message.map(|m| opts.redact.redact_str(&m));
         v = v.downgraded(step.warn_only);
 
+        // The run context keeps the RAW result: later steps' templates and
+        // asserts operate on real values. Redaction applies to the copy
+        // that reaches the report (and to messages/streamed lines on the
+        // way out), never to the values the run itself computes with —
+        // a secret line that happens to be an ordinary word ("success")
+        // must not be able to flip a later assert.
         if let (Some(id), Some(result)) = (&step.id, &result) {
             ctx["steps"][id] = result.clone();
         }
+        let report_result = |r: Option<Value>| -> Value {
+            let mut v = r.unwrap_or(Value::Null);
+            opts.redact.redact_value(&mut v);
+            v
+        };
 
         // assert runs over the full context (after storing this step's result).
         if v != Verdict::Skip
@@ -235,7 +227,7 @@ pub async fn run_procedure(
                         verdict: v,
                         message: Some(msg.clone()),
                         duration: step_started.elapsed(),
-                        result: result.unwrap_or(Value::Null),
+                        result: report_result(result),
                     });
                     send(
                         &opts.events,
@@ -260,7 +252,7 @@ pub async fn run_procedure(
                         verdict: v,
                         message: Some(msg.clone()),
                         duration: step_started.elapsed(),
-                        result: result.unwrap_or(Value::Null),
+                        result: report_result(result),
                     });
                     send(
                         &opts.events,
@@ -285,7 +277,7 @@ pub async fn run_procedure(
             verdict: v,
             message: message.clone(),
             duration: step_started.elapsed(),
-            result: result.unwrap_or(Value::Null),
+            result: report_result(result),
         });
         if v.is_bad() || v == Verdict::Warn {
             let m = message.as_deref().unwrap_or("");
@@ -389,6 +381,7 @@ async fn run_step(
             line_tx
         }),
         connections: deck.meta.connections.clone(),
+        redact: opts.redact.clone(),
     };
 
     let mut verdict = Verdict::Ok;
@@ -621,5 +614,124 @@ mod tests {
             Some("key was •••"),
             "the rendered fail message must not carry profile secret values"
         );
+    }
+
+    struct StatusExec;
+
+    #[async_trait::async_trait]
+    impl Connector for StatusExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _p: Value, _c: &CallCtx) -> Result<Value, ConnectorError> {
+            Ok(json!({"success": true, "exit_code": 0, "stdout": "status: success\n"}))
+        }
+    }
+
+    struct RedactProbeExec;
+
+    #[async_trait::async_trait]
+    impl Connector for RedactProbeExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _p: Value, c: &CallCtx) -> Result<Value, ConnectorError> {
+            // Report only whether the call context's redactor knows the
+            // secret param — the runner's own result redaction must not
+            // be able to fake this either way.
+            let probe = if c.redact.redact_str("PARAMSECRET99") == "•••" {
+                "known"
+            } else {
+                "missing"
+            };
+            Ok(json!({"success": true, "probe": probe}))
+        }
+    }
+
+    fn run_with_connector(
+        connector: std::sync::Arc<dyn Connector>,
+        procedure: Procedure,
+        params: Value,
+        redact: Redactor,
+    ) -> impl std::future::Future<Output = Report> {
+        let mut registry = Registry::default();
+        registry.register(connector);
+        let deck = deck();
+        async move {
+            run_procedure(
+                &registry,
+                &deck,
+                &procedure,
+                RunOptions {
+                    profile: json!({}),
+                    params,
+                    events: None,
+                    cancel: CancellationToken::new(),
+                    redact,
+                },
+            )
+            .await
+        }
+    }
+
+    #[tokio::test]
+    async fn step_results_stay_raw_for_later_steps_but_are_redacted_in_the_report() {
+        // The redactor's secret file has a line reading "success" (an
+        // ordinary word). Raw step results must stay visible to later
+        // asserts/templates in the run context; only the report copy —
+        // the durable, displayed one — is redacted.
+        let procedure: Procedure = serde_json::from_value(json!({
+            "name": "check-status",
+            "doc": "status must read success",
+            "steps": [
+                {"id": "x", "exec": {"cmd": ["status"]}},
+                {"assert": ".steps.x.stdout | test(\"success\")", "fail": "not successful"}
+            ]
+        }))
+        .unwrap();
+        let redact = Redactor::new(vec![
+            "credential-line-one\nsuccess\ncredential-line-three".to_string(),
+        ]);
+        let report = run_with_connector(
+            std::sync::Arc::new(StatusExec),
+            procedure,
+            json!({}),
+            redact,
+        )
+        .await;
+        assert_eq!(
+            report.verdict,
+            Verdict::Ok,
+            "the assert must see the raw stdout, got steps: {:?}",
+            report
+                .steps
+                .iter()
+                .map(|s| s.message.clone())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(report.steps[0].result["stdout"], "status: •••\n");
+    }
+
+    #[tokio::test]
+    async fn connector_context_carries_the_runs_redactor_including_secret_params() {
+        let procedure: Procedure = serde_json::from_value(json!({
+            "name": "probe",
+            "doc": "probe the call context redactor",
+            "params": [
+                {"name": "token", "type": "secret", "required": true, "doc": "the token"}
+            ],
+            "steps": [
+                {"id": "x", "exec": {"cmd": ["probe"]}}
+            ]
+        }))
+        .unwrap();
+        let report = run_with_connector(
+            std::sync::Arc::new(RedactProbeExec),
+            procedure,
+            json!({"token": "PARAMSECRET99"}),
+            Redactor::default(),
+        )
+        .await;
+        assert_eq!(report.steps[0].result["probe"], "known");
     }
 }

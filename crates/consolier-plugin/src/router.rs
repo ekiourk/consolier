@@ -45,6 +45,11 @@ impl Connector for PluginRouter {
             .get(&call.plugin)
             .await
             .map_err(|e| ConnectorError::Failed(e.to_string()))?;
+        // The plugin receives this run's params directly, so its stderr
+        // (where it may log them) must be redacted with the run's full
+        // redactor — including secret-typed params the spawn-time
+        // redactor never knew about.
+        handle.add_redactor(ctx.redact.clone());
         let params = ExecuteParams {
             connector: call.connector.clone(),
             op: call.op.clone(),

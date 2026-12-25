@@ -40,6 +40,7 @@ fn ctx(endpoint: &str, descriptor_set: Option<&str>) -> CallCtx {
         timeout: None,
         emit: None,
         connections,
+        redact: Default::default(),
     }
 }
 

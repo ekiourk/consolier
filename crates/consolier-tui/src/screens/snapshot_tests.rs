@@ -6,7 +6,9 @@
 
 use std::time::Duration;
 
-use consolier_core::{Report, RunEvent, SectionEvent, SectionReport, StepReport, Verdict};
+use consolier_core::{
+    Redactor, Report, RunEvent, SectionEvent, SectionReport, StepReport, Verdict,
+};
 use consolier_spec::{Deck, DeckFile, LoadedSection, Procedure, Section, View};
 use indexmap::IndexMap;
 use ratatui::{Terminal, backend::TestBackend};
@@ -201,7 +203,11 @@ fn form_screen() {
     let deck = deck();
     let mut prefill = IndexMap::new();
     prefill.insert("unit".to_string(), "nginx.service".to_string());
-    let mut screen = FormScreen::new(find_procedure(&deck, "restart-unit"), &prefill);
+    let mut screen = FormScreen::new(
+        find_procedure(&deck, "restart-unit"),
+        &prefill,
+        &Redactor::default(),
+    );
     insta::assert_snapshot!(
         "form_restart_unit_80x24",
         render(80, 24, |f| screen.render(f))
@@ -213,7 +219,7 @@ fn run_screen_streaming_and_finished() {
     let deck = deck();
     let procedure = find_procedure(&deck, "restart-unit");
     let params = json!({"unit": "nginx.service", "wait": "2s", "mode": "normal"});
-    let mut screen = RunScreen::new(&procedure, params.clone());
+    let mut screen = RunScreen::new(&procedure, params.clone(), &Redactor::default());
 
     screen.on_run_event(RunEvent::StepStarted {
         index: 0,
@@ -274,7 +280,7 @@ fn run_screen_streaming_and_finished() {
 fn run_screen_scrolled_to_top_keeps_full_window() {
     let deck = deck();
     let procedure = find_procedure(&deck, "journal-errors");
-    let mut screen = RunScreen::new(&procedure, json!({}));
+    let mut screen = RunScreen::new(&procedure, json!({}), &Redactor::default());
     for i in 1..=100 {
         screen.on_run_event(RunEvent::Output {
             line: format!("log line {i:03}"),
@@ -396,7 +402,7 @@ procedures:
     )
     .unwrap();
     let procedure = section.procedures[0].clone();
-    let mut screen = FormScreen::new(procedure, &IndexMap::new());
+    let mut screen = FormScreen::new(procedure, &IndexMap::new(), &Redactor::default());
     insta::assert_snapshot!(
         "form_choices_loading_80x24",
         render(80, 24, |f| screen.render(f))
@@ -424,12 +430,72 @@ procedures:
     }
 
     // A failed fetch degrades to free text.
-    let mut screen = FormScreen::new(section.procedures[0].clone(), &IndexMap::new());
+    let mut screen = FormScreen::new(
+        section.procedures[0].clone(),
+        &IndexMap::new(),
+        &Redactor::default(),
+    );
     screen.set_choices("unit", Err("boom".into()));
     insta::assert_snapshot!(
         "form_choices_failed_80x24",
         render(80, 24, |f| screen.render(f))
     );
+}
+
+#[test]
+fn form_displays_redacted_choice_but_submits_the_raw_value() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+
+    let procedure: Procedure = serde_json::from_value(json!({
+        "name": "stage-pick",
+        "doc": "pick a stage",
+        "params": [
+            {"name": "stage", "type": "choice", "required": true, "doc": "the stage"}
+        ],
+        "steps": [{"exec": {"cmd": ["true"]}}]
+    }))
+    .unwrap();
+    let mut screen = FormScreen::new(
+        procedure,
+        &IndexMap::new(),
+        &Redactor::new(vec!["production".to_string()]),
+    );
+    // An empty field adopts the first option — the secret one.
+    screen.set_choices("stage", Ok(vec!["production".into(), "staging".into()]));
+    let shown = render(80, 24, |f| screen.render(f));
+    assert!(
+        !shown.contains("production"),
+        "secret choice displayed raw:\n{shown}"
+    );
+    assert!(shown.contains("•••"), "expected a masked choice:\n{shown}");
+    match screen.on_key(KeyEvent::from(KeyCode::Enter)) {
+        Nav::Run { params, .. } => assert_eq!(params["stage"], "production"),
+        _ => panic!("expected the form to submit the raw value"),
+    }
+}
+
+#[test]
+fn run_screen_params_bar_redacts_secrets_before_any_step_message() {
+    let procedure: Procedure = serde_json::from_value(json!({
+        "name": "guarded",
+        "doc": "needs a token",
+        "params": [
+            {"name": "token", "type": "secret", "required": true, "doc": "the token"}
+        ],
+        "steps": [{"id": "x", "exec": {"cmd": ["true"]}}]
+    }))
+    .unwrap();
+    let mut screen = RunScreen::new(
+        &procedure,
+        json!({"token": "PARAMSECRET99"}),
+        &Redactor::new(vec!["PARAMSECRET99".to_string()]),
+    );
+    let shown = render(80, 24, |f| screen.render(f));
+    assert!(
+        !shown.contains("PARAMSECRET99"),
+        "secret param shown in the params bar:\n{shown}"
+    );
+    assert!(shown.contains("•••"), "expected a masked param:\n{shown}");
 }
 
 #[tokio::test]

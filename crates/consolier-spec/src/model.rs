@@ -333,6 +333,9 @@ impl Param {
             .map_err(|e| format!("param {:?}: invalid pattern: {e}", self.name))?;
         if re.is_match(value) {
             Ok(())
+        } else if self.kind == ParamType::Secret {
+            // Never echo a rejected secret value into errors/reports.
+            Err(format!("param {:?} does not match {pattern:?}", self.name))
         } else {
             Err(format!(
                 "param {:?}: {value:?} does not match {pattern:?}",
@@ -625,4 +628,35 @@ pub struct PluginCall {
     pub connector: Option<String>,
     #[serde(default)]
     pub request: Value,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Param;
+
+    fn param(kind: &str) -> Param {
+        serde_json::from_value(serde_json::json!({
+            "name": "p", "type": kind, "pattern": "^[a-z]+$"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn secret_param_pattern_error_omits_the_rejected_value() {
+        let err = param("secret")
+            .check_pattern("supersecretparam1!")
+            .unwrap_err();
+        assert_eq!(err, "param \"p\" does not match \"^[a-z]+$\"");
+    }
+
+    #[test]
+    fn string_param_pattern_error_includes_the_rejected_value() {
+        let err = param("string")
+            .check_pattern("supersecretparam1!")
+            .unwrap_err();
+        assert_eq!(
+            err,
+            "param \"p\": \"supersecretparam1!\" does not match \"^[a-z]+$\""
+        );
+    }
 }

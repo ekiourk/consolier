@@ -23,7 +23,7 @@ pub async fn snapshot_view(
     let started = std::time::Instant::now();
     let mut out = IndexMap::new();
     for (name, call) in &view.sources {
-        let mut value = run_source(registry, deck, call, &ctx).await;
+        let mut value = run_source(registry, deck, call, &ctx, redact).await;
         redact.redact_value(&mut value);
         if let Some(err) = value.get("error").and_then(Value::as_str)
             && value.get("success") == Some(&Value::Bool(false))
@@ -54,6 +54,7 @@ async fn run_source(
     deck: &Deck,
     call: &consolier_spec::Call,
     ctx: &Value,
+    redact: &crate::secrets::Redactor,
 ) -> Value {
     let Some((kind, mut payload)) = source_payload(call) else {
         return json!({"success": false, "error": "source has no connector call"});
@@ -69,6 +70,7 @@ async fn run_source(
         timeout: Some(std::time::Duration::from_secs(30)),
         emit: None,
         connections: deck.meta.connections.clone(),
+        redact: redact.clone(),
     };
     let result = match connector.execute(payload, &call_ctx).await {
         Ok(v) => v,
@@ -103,7 +105,7 @@ pub async fn fetch_choices(
         "env": std::env::vars().map(|(k, v)| (k, Value::String(v)))
             .collect::<serde_json::Map<String, Value>>(),
     });
-    let value = run_source(registry, deck, call, &ctx).await;
+    let value = run_source(registry, deck, call, &ctx, redact).await;
     if value.get("success").and_then(Value::as_bool) == Some(false) {
         let err = redact.redact_str(
             value
@@ -130,11 +132,14 @@ pub async fn fetch_choices(
         },
         other => vec![other.clone()],
     };
+    // Options stay RAW: they are values the form will submit, and masking
+    // them here would submit "•••" in place of the real choice. The form
+    // masks at display time instead. (Error messages above are redacted.)
     let options: Vec<String> = items
         .into_iter()
         .map(|v| match v {
-            Value::String(s) => redact.redact_str(&s),
-            other => redact.redact_str(&other.to_string()),
+            Value::String(s) => s,
+            other => other.to_string(),
         })
         .collect();
     tracing::debug!(target: "choices", count = options.len(), "fetched");
@@ -250,7 +255,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_choices_redacts_secret_values_in_options() {
+    async fn fetch_choices_returns_raw_options_so_they_can_be_submitted() {
+        // Options are values, not display text: redacting them here would
+        // make the form submit "•••" instead of the real option. Masking
+        // is the form's job at render time; errors stay redacted (below).
         let mut registry = Registry::default();
         registry.register(std::sync::Arc::new(SecretExec));
         let call: consolier_spec::Call =
@@ -258,7 +266,7 @@ mod tests {
         let out = fetch_choices(&registry, &deck(), &call, &json!({}), &secret_redactor())
             .await
             .unwrap();
-        assert_eq!(out, vec!["sshd.service", "•••"]);
+        assert_eq!(out, vec!["sshd.service", "CHOICESECRET99"]);
     }
 
     #[tokio::test]

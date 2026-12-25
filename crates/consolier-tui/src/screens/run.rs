@@ -1,4 +1,4 @@
-use consolier_core::{Report, RunEvent, Verdict};
+use consolier_core::{Redactor, Report, RunEvent, Verdict};
 use consolier_spec::Procedure;
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -37,7 +37,11 @@ pub struct RunScreen {
 }
 
 impl RunScreen {
-    pub fn new(procedure: &Procedure, params: Value) -> Self {
+    pub fn new(procedure: &Procedure, params: Value, redact: &Redactor) -> Self {
+        // The params bar is display-only: store a redacted copy so secret
+        // params never flash on screen before the first step message.
+        let mut params = params;
+        redact.redact_value(&mut params);
         let steps = procedure
             .steps
             .iter()

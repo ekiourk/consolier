@@ -35,6 +35,10 @@ pub struct PluginHandle {
     stdin: Mutex<tokio::process::ChildStdin>,
     pending: Arc<Mutex<HashMap<u64, mpsc::UnboundedSender<PluginMsg>>>>,
     next_id: AtomicU64,
+    /// Shared with the stderr pump; grows monotonically as runs teach the
+    /// handle their secret params (the spawn-time redactor only knows
+    /// deck-level secrets).
+    redact: Arc<std::sync::Mutex<consolier_core::Redactor>>,
     _child: tokio::process::Child,
 }
 
@@ -63,11 +67,16 @@ impl PluginHandle {
         // Plugin logs go to our stderr, prefixed.
         // Plugin stderr becomes log events — NEVER raw writes: the TUI may
         // own the terminal.
+        let redact = Arc::new(std::sync::Mutex::new(redact));
         let log_name = name.to_string();
+        let pump_redact = redact.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
-                let line = redact.redact_str(&line);
+                let line = pump_redact
+                    .lock()
+                    .expect("redactor lock poisoned")
+                    .redact_str(&line);
                 tracing::info!(target: "plugin", plugin = %log_name, "{line}");
             }
         });
@@ -135,6 +144,7 @@ impl PluginHandle {
             stdin: Mutex::new(stdin),
             pending,
             next_id: AtomicU64::new(1),
+            redact,
             _child: child,
         };
 
@@ -144,6 +154,14 @@ impl PluginHandle {
         handle.manifest = serde_json::from_value(manifest_value)
             .map_err(|e| HostError::Handshake(name.into(), format!("bad manifest: {e}")))?;
         Ok(handle)
+    }
+
+    /// Teach the stderr pump about more secrets (e.g. a run's secret
+    /// params, which only exist per-run). Monotonic: secrets are only
+    /// ever added for the life of this process.
+    pub fn add_redactor(&self, extra: consolier_core::Redactor) {
+        let mut guard = self.redact.lock().expect("redactor lock poisoned");
+        *guard = guard.merged(&extra);
     }
 
     async fn send(&self, msg: &HostMsg) -> Result<(), HostError> {

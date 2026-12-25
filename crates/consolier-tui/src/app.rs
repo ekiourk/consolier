@@ -175,8 +175,11 @@ impl App {
             return;
         }
         let p = p.clone();
-        self.screens
-            .push(Screen::Form(FormScreen::new(p.clone(), prefill)));
+        self.screens.push(Screen::Form(FormScreen::new(
+            p.clone(),
+            prefill,
+            &self.redact,
+        )));
         // Fire the live-choices fetches; results land as AppEvent::Choices.
         for param in &p.params {
             let Some(call) = param.choices_from.clone() else {
@@ -218,8 +221,11 @@ impl App {
         let p = p.clone();
         let cancel = CancellationToken::new();
         self.cancel_run = Some(cancel.clone());
-        self.screens
-            .push(Screen::Run(RunScreen::new(&p, params.clone())));
+        self.screens.push(Screen::Run(RunScreen::new(
+            &p,
+            params.clone(),
+            &self.redact.clone().with_secret_params(&p, &params),
+        )));
 
         let (run_tx, mut run_rx) = tokio::sync::mpsc::unbounded_channel();
         let app_tx = self.events_tx.clone();

@@ -1,4 +1,5 @@
 //! A plugin's stderr becomes log events; secrets must not survive into them.
+//! The fake plugin is a /bin/sh script so the test needs no python3.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -8,8 +9,6 @@ use std::time::{Duration, Instant};
 use consolier_plugin::PluginHandle;
 use consolier_plugin::Redactor;
 use consolier_plugin::proto::ExecuteParams;
-
-const SECRET: &str = "STDERRSECRET99";
 
 #[derive(Clone, Default)]
 struct SharedBuf(Arc<Mutex<Vec<u8>>>);
@@ -30,25 +29,30 @@ impl Write for SharedBuf {
     }
 }
 
-/// Write a minimal fake plugin that logs SECRET to stderr on `execute`.
+/// Write a minimal fake plugin that logs two secrets to stderr on `execute`.
 fn fake_plugin(dir: &std::path::Path) -> PathBuf {
-    let script = format!(
-        r##"#!/usr/bin/env python3
-import json, sys
-print(json.dumps({{"protocol": "consolier-plugin", "protocol_version": 1, "features": []}}), flush=True)
-sys.stdin.readline()
-for line in sys.stdin:
-    msg = json.loads(line)
-    mid, method = msg.get("id"), msg.get("method")
-    if method == "shutdown":
-        break
-    if method == "describe":
-        print(json.dumps({{"id": mid, "result": {{"name": "noisy", "version": "0.1.0", "protocol_version": 1, "connectors": [{{"name": "noisy", "ops": ["boom"]}}], "permissions": {{"network": [], "fs": [], "exec": False, "connectors": []}}}}}}), flush=True)
-    elif method == "execute":
-        print("leaking {SECRET} to the log", file=sys.stderr, flush=True)
-        print(json.dumps({{"id": mid, "result": {{"success": True}}}}), flush=True)
+    let script = r##"#!/bin/sh
+printf '%s\n' '{"protocol":"consolier-plugin","protocol_version":1,"features":[]}'
+IFS= read -r _hello
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"execute"'*)
+      printf 'profile __PROFILE_SECRET__\n' >&2
+      printf 'param __PARAM_SECRET__\n' >&2
+      printf '{"id":%s,"result":{"success":true}}\n' "$id"
+      ;;
+    *'"method":"describe"'*)
+      printf '{"id":%s,"result":{"name":"noisy","version":"0.1.0","protocol_version":1,"connectors":[{"name":"noisy","ops":["boom"]}],"permissions":{"network":[],"fs":[],"exec":false,"connectors":[]}}}\n' "$id"
+      ;;
+    *'"method":"shutdown"'*)
+      exit 0
+      ;;
+  esac
+done
 "##
-    );
+    .replace("__PROFILE_SECRET__", "PROFILESECRET99")
+    .replace("__PARAM_SECRET__", "PARAMSECRET99");
     let path = dir.join("consolier-plugin-noisy");
     std::fs::write(&path, script).unwrap();
     #[cfg(unix)]
@@ -79,9 +83,18 @@ async fn plugin_stderr_is_redacted_before_logging() {
     std::fs::create_dir_all(&dir).unwrap();
     let binary = fake_plugin(&dir);
 
-    let handle = PluginHandle::spawn("noisy", &binary, Redactor::new(vec![SECRET.to_string()]))
-        .await
-        .expect("spawn");
+    // The spawn-time redactor knows the deck/profile secret. The secret
+    // *param* only exists for this run — plugins are taught about it via
+    // add_redactor before they execute (the router does this from the
+    // call context, which carries the run's augmented redactor).
+    let handle = PluginHandle::spawn(
+        "noisy",
+        &binary,
+        Redactor::new(vec!["PROFILESECRET99".to_string()]),
+    )
+    .await
+    .expect("spawn");
+    handle.add_redactor(Redactor::new(vec!["PARAMSECRET99".to_string()]));
     let out = handle
         .execute(
             ExecuteParams {
@@ -96,22 +109,27 @@ async fn plugin_stderr_is_redacted_before_logging() {
         .expect("execute");
     assert_eq!(out["success"], true);
 
-    // The stderr pump is a background task: poll for the redacted line.
+    // The stderr pump is a background task: poll for the redacted lines.
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
-        if logs.text().contains("•••") {
+        let text = logs.text();
+        if text.contains("profile •••") && text.contains("param •••") {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     let text = logs.text();
     assert!(
-        text.contains("leaking ••• to the log"),
-        "redacted stderr line missing from logs: {text:?}"
+        text.contains("profile •••"),
+        "profile secret not redacted in plugin stderr logs: {text:?}"
     );
     assert!(
-        !text.contains(SECRET),
-        "plugin stderr leaked the secret into the logs: {text:?}"
+        text.contains("param •••"),
+        "param secret not redacted in plugin stderr logs: {text:?}"
+    );
+    assert!(
+        !text.contains("PROFILESECRET99") && !text.contains("PARAMSECRET99"),
+        "plugin stderr leaked a secret into the logs: {text:?}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

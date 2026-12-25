@@ -101,6 +101,35 @@ impl Redactor {
         self.0.is_empty()
     }
 
+    /// A redactor covering both this one's secrets and `other`'s.
+    pub fn merged(&self, other: &Redactor) -> Redactor {
+        let mut all = self.0.clone();
+        all.extend(other.0.iter().cloned());
+        Redactor::new(all)
+    }
+
+    /// This redactor plus the values of the procedure's `secret`-typed
+    /// params in `params` — the per-run augmentation the runner applies
+    /// so call contexts (and anything built from them) redact uniformly.
+    pub fn with_secret_params(
+        self,
+        procedure: &consolier_spec::Procedure,
+        params: &Value,
+    ) -> Redactor {
+        let extra: Vec<String> = procedure
+            .params
+            .iter()
+            .filter(|p| p.kind == consolier_spec::ParamType::Secret)
+            .filter_map(|p| match params.get(&p.name) {
+                Some(Value::String(s)) => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut all = self.0;
+        all.extend(extra);
+        Redactor::new(all)
+    }
+
     pub fn into_inner(self) -> Vec<String> {
         self.0
     }
