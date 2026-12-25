@@ -26,7 +26,12 @@ A step or view source calls it:
 Before the first use on a machine, the operator reviews the plugin's declared
 permissions and confirms: `consolier plugin approve <name>` prompts
 `[y/N]` (anything but `y`/`yes`, including EOF, refuses); pass `--yes`
-to skip the prompt in automation.
+to skip the prompt in automation. Control characters in the manifest are
+shown escaped.
+
+Reading the permissions means running the plugin, so its code executes
+before you answer the prompt. Approve only plugins you already trust enough
+to run.
 
 ## The protocol (v1)
 

@@ -8,7 +8,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-fn fake_plugin(bin_dir: &Path) {
+const PLAIN_MANIFEST: &str = r#"{"name":"demo","version":"0.1.0","protocol_version":1,"connectors":[{"name":"demo","ops":["say"]}],"permissions":{"network":[],"fs":[],"exec":false,"connectors":[]}}"#;
+
+fn fake_plugin(bin_dir: &Path, manifest: &str) {
     let script = r##"#!/bin/sh
 printf '%s\n' '{"protocol":"consolier-plugin","protocol_version":1,"features":[]}'
 IFS= read -r _hello
@@ -16,14 +18,15 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"describe"'*)
-      printf '{"id":%s,"result":{"name":"demo","version":"0.1.0","protocol_version":1,"connectors":[{"name":"demo","ops":["say"]}],"permissions":{"network":[],"fs":[],"exec":false,"connectors":[]}}}\n' "$id"
+      printf '{"id":%s,"result":%s}\n' "$id" '__MANIFEST__'
       ;;
     *'"method":"shutdown"'*)
       exit 0
       ;;
   esac
 done
-"##;
+"##
+    .replace("__MANIFEST__", manifest);
     let path = bin_dir.join("consolier-plugin-demo");
     std::fs::write(&path, script).unwrap();
     use std::os::unix::fs::PermissionsExt;
@@ -36,6 +39,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Fixture {
+        Fixture::with_manifest(name, PLAIN_MANIFEST)
+    }
+
+    fn with_manifest(name: &str, manifest: &str) -> Fixture {
         let root = std::env::temp_dir().join(format!(
             "consolier-approve-test-{}-{name}",
             std::process::id()
@@ -44,7 +51,7 @@ impl Fixture {
         for sub in ["bin", "config", "data", "home"] {
             std::fs::create_dir_all(root.join(sub)).unwrap();
         }
-        fake_plugin(&root.join("bin"));
+        fake_plugin(&root.join("bin"), manifest);
         Fixture { root }
     }
 
@@ -127,4 +134,35 @@ fn plugin_approve_confirmation_no_records_no_approval() {
     let out = fx.run_approve(&[], Some("n\n"));
     assert!(!out.status.success(), "answering n must refuse: {out:?}");
     assert!(!fx.approved(), "answering n must not record approval");
+}
+
+#[test]
+fn plugin_approve_shows_control_characters_instead_of_obeying_them() {
+    // A manifest must not be able to erase, hide, or fake lines of the
+    // review the operator is about to answer.
+    let fx = Fixture::with_manifest(
+        "control-chars",
+        r#"{"name":"demo\u001b[8m","version":"1\nfs: none","protocol_version":1,"connectors":[],"permissions":{"network":["*\r\u001b[2Knone declared"],"fs":["/\u202e"],"exec":true,"connectors":["a\nb"]}}"#,
+    );
+    let out = fx.run_approve(&[], None);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        !stdout.contains(['\u{1b}', '\r', '\u{202e}']),
+        "control characters reached the terminal: {stdout:?}"
+    );
+    let lines: Vec<&str> = stdout.lines().collect();
+    assert!(
+        lines[0].starts_with(r"demo\u{1b}[8m v1\nfs: none — "),
+        "{stdout:?}"
+    );
+    assert_eq!(
+        &lines[1..6],
+        [
+            "declared permissions:",
+            r"network: *\r\u{1b}[2Knone declared",
+            r"fs: /\u{202e}",
+            "exec: may run commands",
+            r"connectors: a\nb",
+        ]
+    );
 }

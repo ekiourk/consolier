@@ -395,8 +395,8 @@ async fn cmd_plugin(cmd: PluginCmd) -> anyhow::Result<ExitCode> {
                 "{} v{} — {}
 declared permissions:
 {}",
-                handle.manifest.name,
-                handle.manifest.version,
+                consolier_plugin::proto::printable(&handle.manifest.name),
+                consolier_plugin::proto::printable(&handle.manifest.version),
                 binary.display(),
                 handle.manifest.permissions.describe(),
             );
