@@ -431,6 +431,7 @@ impl ViewScreen {
                     && is_focus
                     && let Some(name) = cols.get(col)
                 {
+                    let name = self.redact.redact_str(name);
                     title.push_str(&format!("↕{name}{} ", if asc { "↑" } else { "↓" }));
                 }
                 let table = Table::new(rows, widths)

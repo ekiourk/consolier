@@ -329,6 +329,33 @@ fn table_header_masks_secret_column_names_but_values_stay_under_their_headings()
 }
 
 #[test]
+fn table_sort_marker_masks_a_secret_column_name() {
+    let view: View = serde_json::from_value(json!({
+        "name": "StageTable",
+        "sources": {"units": {"exec": {"cmd": ["true"]}}},
+        "layout": {"widget": {"type": "table", "from": "units | .json",
+            "columns": ["aaa", "production"], "sort": "production"}}
+    }))
+    .unwrap();
+    let mut screen = ViewScreen::new(view, &Redactor::new(vec!["production".to_string()]));
+    let mut data = IndexMap::new();
+    data.insert(
+        "units".to_string(),
+        json!({"success": true, "json": [{"aaa": "A-VAL", "production": "P-VAL"}]}),
+    );
+    screen.set_snapshot(data);
+    let shown = render(80, 24, |f| screen.render(f));
+    assert!(
+        shown.contains("↕•••↑"),
+        "expected a masked marker:\n{shown}"
+    );
+    assert!(
+        !shown.contains("production"),
+        "secret column name displayed in the title:\n{shown}"
+    );
+}
+
+#[test]
 fn form_screen() {
     let deck = deck();
     let mut prefill = IndexMap::new();
