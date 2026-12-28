@@ -40,11 +40,13 @@ impl Connector for PluginRouter {
                 call.plugin, call.plugin
             )));
         }
-        let handle = self
-            .manager
-            .get(&call.plugin)
-            .await
-            .map_err(|e| ConnectorError::Failed(e.to_string()))?;
+        // The first call starts the plugin, which can take a while.
+        let handle = tokio::select! {
+            handle = self.manager.get(&call.plugin) => {
+                handle.map_err(|e| ConnectorError::Failed(e.to_string()))?
+            }
+            _ = ctx.cancel.cancelled() => return Err(ConnectorError::Cancelled),
+        };
         // The plugin receives this run's params directly, so its stderr
         // (where it may log them) must be redacted with the run's full
         // redactor — including secret-typed params the spawn-time
@@ -184,5 +186,27 @@ done
             "plugin stderr leaked the secret (raw or JSON-escaped): {text:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn cancelling_while_a_plugin_starts_returns_at_once() {
+        // Holding the manager's lock stands in for a plugin that is still
+        // starting: `get` waits on both the same way.
+        let manager = Arc::new(PluginManager::new(Redactor::default()));
+        let _starting = manager.lock_live().await;
+        let router = PluginRouter::new(manager.clone(), ["peek".to_string()]);
+        let ctx = CallCtx {
+            cancel: tokio_util::sync::CancellationToken::new(),
+            timeout: None,
+            emit: None,
+            connections: Default::default(),
+            redact: Redactor::default(),
+        };
+        ctx.cancel.cancel();
+        let call = router.execute(serde_json::json!({"plugin": "peek", "op": "say"}), &ctx);
+        let result = tokio::time::timeout(Duration::from_secs(5), call)
+            .await
+            .expect("cancelling did not interrupt the start");
+        assert!(matches!(result, Err(ConnectorError::Cancelled)));
     }
 }
