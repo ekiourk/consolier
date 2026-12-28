@@ -38,8 +38,10 @@ tokio-rustls = { workspace = true, optional = true }
 x509-parser = { workspace = true, optional = true }
 
 [dev-dependencies]
+futures-util = "0.3"
 protox = "0.8"
 tokio-stream = "0.1"
+tokio-tungstenite = "0.26"
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tonic-health = { workspace = true }
