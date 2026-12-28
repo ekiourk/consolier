@@ -4,6 +4,7 @@
 
 mod connector;
 pub mod obs;
+mod process;
 mod report;
 mod runner;
 mod secrets;
@@ -11,6 +12,7 @@ mod section;
 mod view;
 
 pub use connector::{CallCtx, Connector, ConnectorError, Registry};
+pub use process::ProcessTree;
 pub use report::{
     Report, StepReport, exit_code, save_history, section_to_markdown, to_junit, to_markdown,
 };

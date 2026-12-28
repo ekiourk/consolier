@@ -527,6 +527,7 @@ dependencies = [
  "consolier-expr",
  "consolier-spec",
  "indexmap",
+ "nix 0.32.0",
  "regex-lite",
  "serde",
  "serde_json",

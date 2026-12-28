@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
+use consolier_core::ProcessTree;
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, mpsc};
@@ -101,7 +102,7 @@ async fn next_line(reader: &mut (impl AsyncBufRead + Unpin)) -> std::io::Result<
 pub struct PluginHandle {
     pub name: String,
     pub manifest: Manifest,
-    stdin: Mutex<tokio::process::ChildStdin>,
+    stdin: Arc<Mutex<tokio::process::ChildStdin>>,
     pending: Pending,
     next_id: AtomicU64,
     /// Shared with the stderr pump; grows monotonically as runs teach the
@@ -138,18 +139,17 @@ impl PluginHandle {
         binary: &Path,
         redact: consolier_core::Redactor,
     ) -> Result<Self, HostError> {
-        let mut child = tokio::process::Command::new(binary)
+        let child = tokio::process::Command::new(binary)
             .arg("--stdio")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
             .spawn()
             .map_err(|source| HostError::Spawn {
                 name: name.into(),
                 source,
             })?;
-
+        let mut child = ProcessTree::new(child);
         let mut stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
         let stderr = child.stderr.take().expect("piped");
@@ -204,7 +204,14 @@ impl PluginHandle {
         let pending = Pending::new();
         let stop = CancellationToken::new();
         let (route, stopped) = (pending.clone(), stop.clone());
+        let stdin = Arc::new(Mutex::new(stdin));
+        let open_stdin = stdin.clone();
         tokio::spawn(async move {
+            // Closed only after the child is stopped (locals drop in reverse):
+            // a plugin that exits because its stdin closed would leave the
+            // processes it started behind.
+            let _open_stdin = open_stdin;
+            let mut child = child;
             let answers = async {
                 while let Ok(Some(line)) = next_line(&mut stdout).await {
                     if let Ok(msg) = serde_json::from_str::<PluginMsg>(&line) {
@@ -222,7 +229,7 @@ impl PluginHandle {
                 _ = stopped.cancelled() => {}
             }
             route.close();
-            let _ = child.kill().await;
+            child.stop().await;
         });
 
         tracing::info!(target: "plugin", plugin = %name, "spawned");
@@ -235,7 +242,7 @@ impl PluginHandle {
                 connectors: vec![],
                 permissions: Default::default(),
             },
-            stdin: Mutex::new(stdin),
+            stdin,
             pending,
             next_id: AtomicU64::new(1),
             redact,

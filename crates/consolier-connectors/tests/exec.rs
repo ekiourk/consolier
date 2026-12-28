@@ -1,5 +1,5 @@
 //! The exec connector against real child processes: output decoding, stdin
-//! delivery and cancellation. Every call has a deadline, so a deadlock fails
+//! delivery, cancellation and stopping what a command started. Every call has a deadline, so a deadlock fails
 //! the test instead of hanging the suite.
 
 #![cfg(all(feature = "exec", unix))]
@@ -144,4 +144,73 @@ async fn failing_command_reports_its_exit_code_and_stderr() {
         (&out["success"], &out["exit_code"], &out["stderr"]),
         (&json!(false), &json!(3), &json!("broken\n"))
     );
+}
+
+/// Starts a process two levels below the command, prints its id, and waits.
+const STARTS_A_GRANDCHILD: &str = r#"sh -c 'sleep 60 & echo $!; wait'; true"#;
+
+/// Whether the process exists and is not just waiting to be reaped.
+fn is_running(pid: &str) -> bool {
+    let ps = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid])
+        .output()
+        .unwrap();
+    let state = String::from_utf8(ps.stdout).unwrap();
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
+}
+
+async fn wait_until_stopped(pid: &str) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while is_running(pid) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a process started by the command is still running");
+}
+
+#[tokio::test]
+async fn timing_out_stops_everything_the_command_started() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let ctx = CallCtx {
+        emit: Some(tx),
+        ..ctx()
+    };
+    // The runner enforces a timeout by dropping the call, as `select!` does
+    // here once the process id has been printed.
+    let pid = tokio::select! {
+        pid = rx.recv() => pid.unwrap(),
+        _ = exec_with(json!({"cmd": ["sh", "-c", STARTS_A_GRANDCHILD]}), &ctx) => unreachable!(),
+    };
+    wait_until_stopped(&pid).await;
+}
+
+#[tokio::test]
+async fn cancelling_stops_everything_the_command_started() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let ctx = CallCtx {
+        emit: Some(tx),
+        ..ctx()
+    };
+    let cancel = ctx.cancel.clone();
+    let payload = json!({"cmd": ["sh", "-c", STARTS_A_GRANDCHILD]});
+    let (_, pid) = tokio::join!(exec_with(payload, &ctx), async {
+        let pid = rx.recv().await.unwrap();
+        cancel.cancel();
+        pid
+    });
+    wait_until_stopped(&pid).await;
+}
+
+#[tokio::test]
+async fn command_stays_in_our_process_group() {
+    // From another group, `sudo` and `ssh` could not ask for a password, and
+    // Ctrl-C in the terminal would not reach the command.
+    let ours = std::process::Command::new("ps")
+        .args(["-o", "pgid=", "-p", &std::process::id().to_string()])
+        .output()
+        .unwrap();
+    let ours = String::from_utf8(ours.stdout).unwrap();
+    let out = exec(json!({"cmd": ["sh", "-c", "ps -o pgid= -p $$"]})).await;
+    assert_eq!(out["stdout"].as_str().unwrap().trim(), ours.trim());
 }

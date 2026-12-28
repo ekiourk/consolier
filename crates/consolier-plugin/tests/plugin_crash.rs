@@ -6,7 +6,7 @@
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 use consolier_plugin::proto::ExecuteParams;
@@ -89,13 +89,14 @@ async fn within_deadline<T>(work: impl Future<Output = T>) -> T {
         .expect("the plugin call hung")
 }
 
+/// Whether the process exists and is not just waiting to be reaped.
 fn is_running(pid: u64) -> bool {
-    Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(Stdio::null())
-        .status()
-        .unwrap()
-        .success()
+    let ps = Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    let state = String::from_utf8(ps.stdout).unwrap();
+    !state.trim().is_empty() && !state.trim().starts_with('Z')
 }
 
 async fn wait_until_stopped(pid: u64) {
@@ -158,6 +159,16 @@ async fn plugin_can_keep_logging_after_invalid_utf8_on_stderr() {
 async fn dropping_the_handle_stops_the_plugin() {
     let on_execute = r#"printf '{"id":%s,"result":%s}\n' "$id" "$$""#;
     let fixture = Fixture::new("drop", on_execute).await;
+    let pid = fixture.execute().await.unwrap().as_u64().unwrap();
+    assert!(is_running(pid));
+    drop(fixture);
+    wait_until_stopped(pid).await;
+}
+
+#[tokio::test]
+async fn dropping_the_handle_stops_what_the_plugin_started() {
+    let on_execute = r#"sleep 60 & printf '{"id":%s,"result":%s}\n' "$id" "$!""#;
+    let fixture = Fixture::new("drop-children", on_execute).await;
     let pid = fixture.execute().await.unwrap().as_u64().unwrap();
     assert!(is_running(pid));
     drop(fixture);

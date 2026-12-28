@@ -1,7 +1,7 @@
 use std::process::Stdio;
 
 use async_trait::async_trait;
-use consolier_core::{CallCtx, Connector, ConnectorError};
+use consolier_core::{CallCtx, Connector, ConnectorError, ProcessTree};
 use consolier_spec::ExecCall;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
@@ -55,15 +55,16 @@ impl Connector for ExecConnector {
                 Stdio::null()
             })
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .stderr(Stdio::piped());
         if let Some(cwd) = &call.cwd {
             cmd.current_dir(cwd);
         }
 
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| ConnectorError::Failed(format!("exec {:?}: {e}", argv[0])))?;
+        // Dropped on a timeout, which stops whatever the command started too.
+        let mut child = ProcessTree::new(
+            cmd.spawn()
+                .map_err(|e| ConnectorError::Failed(format!("exec {:?}: {e}", argv[0])))?,
+        );
 
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().expect("piped");
@@ -98,7 +99,7 @@ impl Connector for ExecConnector {
         let (stdout, stderr, status) = match finished {
             Some(result) => result.map_err(|e| ConnectorError::Failed(e.to_string()))?,
             None => {
-                let _ = child.kill().await;
+                child.stop().await;
                 return Err(ConnectorError::Cancelled);
             }
         };

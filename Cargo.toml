@@ -23,6 +23,7 @@ jaq-json = { version = "1", features = ["serde_json"] }
 jaq-std = "2"
 minijinja = "2"
 minisign-verify = "0.2"
+nix = { version = "0.32", default-features = false, features = ["signal"] }
 prost = "0.13"
 prost-reflect = { version = "0.15", features = ["serde"] }
 ratatui = "0.30"
