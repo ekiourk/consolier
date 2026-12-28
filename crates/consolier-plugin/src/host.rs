@@ -27,7 +27,13 @@ pub enum HostError {
     Failed(String),
     #[error("plugin {0} exited before it answered")]
     Gone(String),
+    #[error("plugin {0} did not finish starting within {1:?}")]
+    StartTimeout(String, Duration),
 }
+
+/// How long a plugin may take to send its Hello and answer `describe`.
+/// Generous, so that a slow interpreter on a busy machine still makes it.
+const START_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a dead plugin's last output may take to arrive. Normally stdout
 /// closes at once; it stays open if the plugin left a child process behind.
@@ -108,6 +114,26 @@ pub struct PluginHandle {
 
 impl PluginHandle {
     pub async fn spawn(
+        name: &str,
+        binary: &Path,
+        redact: consolier_core::Redactor,
+    ) -> Result<Self, HostError> {
+        Self::spawn_within(START_TIMEOUT, name, binary, redact).await
+    }
+
+    async fn spawn_within(
+        limit: Duration,
+        name: &str,
+        binary: &Path,
+        redact: consolier_core::Redactor,
+    ) -> Result<Self, HostError> {
+        // On a timeout the unfinished start is dropped, which stops the process.
+        tokio::time::timeout(limit, Self::start(name, binary, redact))
+            .await
+            .unwrap_or_else(|_| Err(HostError::StartTimeout(name.into(), limit)))
+    }
+
+    async fn start(
         name: &str,
         binary: &Path,
         redact: consolier_core::Redactor,
@@ -321,5 +347,89 @@ impl PluginHandle {
     ) -> Result<Value, HostError> {
         let params = serde_json::to_value(params).expect("params serialize");
         self.request("execute", params, on_line, cancel).await
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::test_support::write_executable;
+    use std::path::PathBuf;
+
+    const LIMIT: Duration = Duration::from_secs(1);
+    const HELLO: &str = r#"echo '{"protocol":"consolier-plugin","protocol_version":1}'"#;
+
+    /// A plugin script that records its process id in `pid`.
+    struct Script {
+        dir: PathBuf,
+    }
+
+    impl Script {
+        fn new(name: &str, body: &str) -> Script {
+            let dir = std::env::temp_dir().join(format!(
+                "consolier-plugin-start-test-{}-{name}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let pid = dir.join("pid");
+            let script = format!("#!/bin/sh\necho $$ > {}\n{body}\n", pid.display());
+            write_executable(&dir.join("plugin"), &script);
+            Script { dir }
+        }
+
+        /// The start error; a start that ignores its limit fails the test.
+        async fn start_error(&self) -> HostError {
+            let binary = self.dir.join("plugin");
+            let start = PluginHandle::spawn_within(LIMIT, "slow", &binary, Default::default());
+            tokio::time::timeout(Duration::from_secs(10), start)
+                .await
+                .expect("starting the plugin hung")
+                .err()
+                .expect("the plugin started")
+        }
+
+        fn is_running(&self) -> bool {
+            let pid = std::fs::read_to_string(self.dir.join("pid")).unwrap();
+            std::process::Command::new("kill")
+                .args(["-0", pid.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        }
+    }
+
+    impl Drop for Script {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn plugin_that_never_says_hello_times_out() {
+        let error = Script::new("silent", "exec sleep 15").start_error().await;
+        assert_eq!(
+            error.to_string(),
+            "plugin slow did not finish starting within 1s"
+        );
+    }
+
+    #[tokio::test]
+    async fn plugin_that_never_describes_itself_times_out() {
+        let script = Script::new("no-describe", &format!("{HELLO}\nexec sleep 15"));
+        let error = script.start_error().await;
+        assert!(matches!(error, HostError::StartTimeout(_, LIMIT)));
+    }
+
+    #[tokio::test]
+    async fn plugin_that_times_out_is_stopped() {
+        let script = Script::new("stopped", &format!("{HELLO}\nexec sleep 15"));
+        script.start_error().await;
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while script.is_running() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(!script.is_running());
     }
 }

@@ -7,6 +7,8 @@ mod host;
 mod manager;
 pub mod proto;
 mod router;
+#[cfg(test)]
+mod test_support;
 
 pub use consolier_core::Redactor;
 pub use host::{HostError, PluginHandle};

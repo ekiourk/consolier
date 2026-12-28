@@ -112,4 +112,12 @@ impl PluginManager {
     pub(crate) async fn insert_live(&self, name: String, handle: Arc<PluginHandle>) {
         self.live.lock().await.insert(name, handle);
     }
+
+    /// Test seam: keeps `get` waiting, as a slow plugin start does.
+    #[cfg(test)]
+    pub(crate) async fn lock_live(
+        &self,
+    ) -> tokio::sync::MutexGuard<'_, HashMap<String, Arc<PluginHandle>>> {
+        self.live.lock().await
+    }
 }
