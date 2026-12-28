@@ -28,9 +28,16 @@ done
 "##
     .replace("__MANIFEST__", manifest);
     let path = bin_dir.join("consolier-plugin-demo");
-    std::fs::write(&path, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Installed by a separate process: if this one held the file open for
+    // writing while another test forks, starting it fails with "text file busy".
+    let source = path.with_extension("sh");
+    std::fs::write(&source, script).unwrap();
+    let status = Command::new("install")
+        .args(["-m", "755"])
+        .args([&source, &path])
+        .status()
+        .unwrap();
+    assert!(status.success());
 }
 
 struct Fixture {
