@@ -54,6 +54,12 @@ pub fn exit_code(verdict: Verdict) -> u8 {
 
 const RESULT_CAP: usize = 4000;
 
+/// Text for one Markdown table cell, which cannot contain a line break.
+fn table_cell(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    lines.join("<br>").replace('|', "\\|")
+}
+
 /// A paste-ready Markdown report.
 pub fn to_markdown(report: &Report) -> String {
     use std::fmt::Write;
@@ -73,7 +79,7 @@ pub fn to_markdown(report: &Report) -> String {
             s.id.as_deref().unwrap_or("—"),
             s.verdict,
             s.duration.as_secs_f64(),
-            s.message.as_deref().unwrap_or("").replace('|', "\\|"),
+            table_cell(s.message.as_deref().unwrap_or("")),
         );
     }
     for s in &report.steps {
@@ -85,7 +91,8 @@ pub fn to_markdown(report: &Report) -> String {
                 .unwrap_or_else(|| format!("step #{}", s.index + 1));
         let mut body = serde_json::to_string_pretty(&s.result).unwrap_or_default();
         if body.len() > RESULT_CAP {
-            body.truncate(RESULT_CAP);
+            let cut = (0..=RESULT_CAP).rev().find(|i| body.is_char_boundary(*i));
+            body.truncate(cut.unwrap_or(0));
             body.push_str("\n… (truncated)");
         }
         let _ = writeln!(
@@ -96,8 +103,15 @@ pub fn to_markdown(report: &Report) -> String {
     out
 }
 
+/// Escape markup, and replace characters XML 1.0 forbids even when escaped
+/// (such as the ESC of terminal colours) with U+FFFD: one of them makes the
+/// whole file unreadable.
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
+    let forbidden = |c: char| {
+        matches!(c, '\0'..='\u{1f}' | '\u{fffe}' | '\u{ffff}') && !matches!(c, '\t' | '\n' | '\r')
+    };
+    s.replace(forbidden, "\u{fffd}")
+        .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
@@ -186,7 +200,7 @@ pub fn section_to_markdown(section: &crate::section::SectionReport) -> String {
             r.procedure,
             r.verdict,
             r.duration.as_secs_f64(),
-            notes.replace('|', "\\|"),
+            table_cell(&notes),
         );
     }
     for r in &section.reports {
