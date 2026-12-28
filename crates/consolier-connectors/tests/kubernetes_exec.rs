@@ -1,0 +1,188 @@
+//! `kubernetes` exec against a local stand-in for the API server: a WebSocket
+//! that sends scripted messages in the remote-command protocol, where the
+//! first byte of each message names its channel.
+
+#![cfg(feature = "kubernetes")]
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use consolier_core::CallCtx;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+use tokio_util::sync::CancellationToken;
+
+const STDOUT: u8 = 1;
+const STDERR: u8 = 2;
+const STATUS: u8 = 3;
+
+const SUCCEEDED: &[u8] = br#"{"metadata":{},"status":"Success"}"#;
+const EXITED_WITH_3: &[u8] = br#"{"metadata":{},"status":"Failure","reason":"NonZeroExitCode","message":"command terminated with non-zero exit code: exit status 3","details":{"causes":[{"reason":"ExitCode","message":"3"}]}}"#;
+
+/// Accept one exec request, send the messages, then drop the connection.
+async fn serve(listener: TcpListener, messages: Vec<(u8, Vec<u8>)>) {
+    let (stream, _) = listener.accept().await.unwrap();
+    // The callback's error type is fixed by tungstenite.
+    #[allow(clippy::result_large_err)]
+    let accept = |request: &Request, mut response: Response| {
+        assert_eq!(
+            request.uri().path(),
+            "/api/v1/namespaces/default/pods/web/exec"
+        );
+        let protocol = "v5.channel.k8s.io".parse().unwrap();
+        response
+            .headers_mut()
+            .insert("Sec-WebSocket-Protocol", protocol);
+        Ok(response)
+    };
+    let mut socket = tokio_tungstenite::accept_hdr_async(stream, accept)
+        .await
+        .unwrap();
+    for (channel, data) in messages {
+        let message = [&[channel], data.as_slice()].concat();
+        socket.send(Message::binary(message)).await.unwrap();
+    }
+    // Once the status is out the client hangs up; wait for that, so nothing
+    // already sent is lost. Without a status there is nothing to wait for.
+    let _ = tokio::time::timeout(Duration::from_millis(200), socket.next()).await;
+}
+
+struct Kubeconfig(PathBuf);
+
+impl Kubeconfig {
+    fn new(name: &str, port: u16) -> Kubeconfig {
+        let path = std::env::temp_dir().join(format!(
+            "consolier-kubeconfig-test-{}-{name}",
+            std::process::id()
+        ));
+        let config = json!({
+            "apiVersion": "v1",
+            "kind": "Config",
+            "current-context": "test",
+            "contexts": [{"name": "test", "context": {"cluster": "test", "user": "test"}}],
+            "clusters": [{"name": "test", "cluster": {"server": format!("http://127.0.0.1:{port}")}}],
+            "users": [{"name": "test", "user": {}}],
+        });
+        std::fs::write(&path, config.to_string()).unwrap();
+        Kubeconfig(path)
+    }
+}
+
+impl Drop for Kubeconfig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The connector's result when the pod's command produces these messages.
+async fn exec(name: &str, messages: Vec<(u8, Vec<u8>)>) -> Value {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let kubeconfig = Kubeconfig::new(name, listener.local_addr().unwrap().port());
+    tokio::spawn(serve(listener, messages));
+
+    let mut connections = indexmap::IndexMap::new();
+    connections.insert(
+        "cluster".to_string(),
+        consolier_spec::Connection::Kubernetes {
+            context: None,
+            namespace: None,
+            kubeconfig: Some(kubeconfig.0.display().to_string()),
+        },
+    );
+    let ctx = CallCtx {
+        cancel: CancellationToken::new(),
+        timeout: None,
+        emit: None,
+        connections,
+        redact: Default::default(),
+    };
+    let registry = consolier_connectors::builtin_registry();
+    let payload = json!({"conn": "cluster", "op": "exec", "name": "web", "cmd": ["run"]});
+    let connector = registry.get("kubernetes").unwrap();
+    tokio::time::timeout(Duration::from_secs(10), connector.execute(payload, &ctx))
+        .await
+        .expect("kubernetes exec hung")
+        .unwrap()
+}
+
+#[tokio::test]
+async fn successful_command_returns_its_output_unchanged() {
+    let messages = vec![
+        (STDOUT, b"no newline at the end".to_vec()),
+        (STATUS, SUCCEEDED.to_vec()),
+    ];
+    let out = exec("ok", messages).await;
+    assert_eq!(
+        (&out["success"], &out["stdout"]),
+        (&json!(true), &json!("no newline at the end"))
+    );
+}
+
+#[tokio::test]
+async fn invalid_utf8_in_stdout_is_replaced() {
+    let messages = vec![
+        (STDOUT, b"one\nb\xffd\nthree\n".to_vec()),
+        (STATUS, SUCCEEDED.to_vec()),
+    ];
+    let out = exec("stdout", messages).await;
+    assert_eq!(out["stdout"], "one\nb\u{fffd}d\nthree\n");
+}
+
+#[tokio::test]
+async fn invalid_utf8_in_stderr_is_replaced() {
+    let messages = vec![(STDERR, b"b\xffd\n".to_vec()), (STATUS, SUCCEEDED.to_vec())];
+    let out = exec("stderr", messages).await;
+    assert_eq!(out["stderr"], "b\u{fffd}d\n");
+}
+
+#[tokio::test]
+async fn character_split_across_messages_stays_intact() {
+    // U+00E9 is the two bytes C3 A9.
+    let messages = vec![
+        (STDOUT, b"caf\xc3".to_vec()),
+        (STDOUT, b"\xa9".to_vec()),
+        (STATUS, SUCCEEDED.to_vec()),
+    ];
+    let out = exec("split", messages).await;
+    assert_eq!(out["stdout"], "caf\u{e9}");
+}
+
+#[tokio::test]
+async fn large_stderr_before_stdout_does_not_hang() {
+    // The client library buffers 1 KiB per stream.
+    let messages = vec![
+        (STDERR, vec![b'e'; 65_536]),
+        (STDOUT, b"done".to_vec()),
+        (STATUS, SUCCEEDED.to_vec()),
+    ];
+    let out = exec("large", messages).await;
+    assert_eq!(
+        (out["stderr"].as_str().unwrap().len(), &out["stdout"]),
+        (65_536, &json!("done"))
+    );
+}
+
+#[tokio::test]
+async fn failed_command_reports_why() {
+    let messages = vec![(STATUS, EXITED_WITH_3.to_vec())];
+    let out = exec("failed", messages).await;
+    assert_eq!(
+        (&out["success"], &out["error"]),
+        (
+            &json!(false),
+            &json!("command terminated with non-zero exit code: exit status 3")
+        )
+    );
+}
+
+#[tokio::test]
+async fn connection_lost_before_the_status_is_a_failure() {
+    let out = exec("lost", vec![(STDOUT, b"partial".to_vec())]).await;
+    assert_eq!(
+        (&out["success"], &out["stdout"]),
+        (&json!(false), &json!("partial"))
+    );
+}

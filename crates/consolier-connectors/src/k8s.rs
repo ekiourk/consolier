@@ -7,7 +7,7 @@ use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::core::GroupVersionKind;
 use kube::{Client, Config};
 use serde_json::{Value, json};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt};
 
 pub struct KubernetesConnector;
 
@@ -97,6 +97,15 @@ fn slim(mut obj: Value) -> Value {
     obj
 }
 
+/// Everything a stream delivers; bytes that are not UTF-8 become U+FFFD.
+async fn read_all(stream: Option<impl AsyncRead + Unpin>) -> std::io::Result<String> {
+    let mut raw = Vec::new();
+    if let Some(mut stream) = stream {
+        stream.read_to_end(&mut raw).await?;
+    }
+    Ok(String::from_utf8_lossy(&raw).into_owned())
+}
+
 async fn run(call: &KubernetesCall, ctx: &CallCtx) -> Result<Value, String> {
     let (client, ns) = client_for(call, ctx).await?;
     match call.op {
@@ -160,21 +169,27 @@ async fn run(call: &KubernetesCall, ctx: &CallCtx) -> Result<Value, String> {
                 .exec(name, call.cmd.clone(), &ap)
                 .await
                 .map_err(|e| e.to_string())?;
-            let mut stdout = String::new();
-            let mut stderr = String::new();
-            if let Some(mut s) = attached.stdout() {
-                let _ = s.read_to_string(&mut stdout).await;
-            }
-            if let Some(mut s) = attached.stderr() {
-                let _ = s.read_to_string(&mut stderr).await;
-            }
+            // Read together: kube buffers little of each stream, and stops
+            // delivering both when either one is full.
+            let (stdout, stderr) =
+                tokio::try_join!(read_all(attached.stdout()), read_all(attached.stderr()))
+                    .map_err(|e| e.to_string())?;
             let status = match attached.take_status() {
                 Some(f) => f.await,
                 None => None,
             };
             let ok = status
                 .as_ref()
-                .is_none_or(|s| s.status.as_deref() == Some("Success"));
+                .is_some_and(|s| s.status.as_deref() == Some("Success"));
+            let error = match &status {
+                _ if ok => None,
+                Some(s) => s.message.clone(),
+                // The output may be cut short, so this is never a success.
+                None => Some(match attached.join().await {
+                    Err(e) => format!("connection lost before the command finished: {e}"),
+                    Ok(()) => "connection closed before the command finished".into(),
+                }),
+            };
             for line in stdout.lines().chain(stderr.lines()) {
                 ctx.emit_line(line);
             }
@@ -184,7 +199,8 @@ async fn run(call: &KubernetesCall, ctx: &CallCtx) -> Result<Value, String> {
                 "stdout": stdout,
                 "stderr": stderr,
                 "json": parsed,
-                "status": status.map(|s| s.status).unwrap_or(None),
+                "status": status.and_then(|s| s.status),
+                "error": error,
             }))
         }
         K8sOp::Watch => {
