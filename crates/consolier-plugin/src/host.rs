@@ -1,13 +1,14 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex, mpsc};
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::proto::{self, ExecuteParams, Hello, HostMsg, Manifest, PluginMsg};
 
@@ -24,8 +25,70 @@ pub enum HostError {
     ProtocolTooNew(String, u32, u32),
     #[error("{0}")]
     Failed(String),
-    #[error("plugin exited")]
-    Gone,
+    #[error("plugin {0} exited before it answered")]
+    Gone(String),
+}
+
+/// How long a dead plugin's last output may take to arrive. Normally stdout
+/// closes at once; it stays open if the plugin left a child process behind.
+const EXIT_GRACE: Duration = Duration::from_secs(1);
+
+type Waiting = HashMap<u64, mpsc::UnboundedSender<PluginMsg>>;
+
+/// Requests waiting for an answer. `None` once the plugin is gone, so that a
+/// request can never be registered after the last answer was routed.
+#[derive(Clone)]
+struct Pending(Arc<StdMutex<Option<Waiting>>>);
+
+impl Pending {
+    fn new() -> Self {
+        Pending(Arc::new(StdMutex::new(Some(HashMap::new()))))
+    }
+
+    /// False if the plugin is gone.
+    fn add(&self, id: u64, tx: mpsc::UnboundedSender<PluginMsg>) -> bool {
+        let mut waiting = self.0.lock().expect("pending lock poisoned");
+        waiting.as_mut().map(|map| map.insert(id, tx)).is_some()
+    }
+
+    fn remove(&self, id: u64) {
+        if let Some(map) = &mut *self.0.lock().expect("pending lock poisoned") {
+            map.remove(&id);
+        }
+    }
+
+    fn route(&self, msg: PluginMsg) {
+        if let Some(map) = &mut *self.0.lock().expect("pending lock poisoned") {
+            let id = msg.id;
+            let done = msg.result.is_some() || msg.error.is_some();
+            if let Some(tx) = map.get(&id) {
+                let _ = tx.send(msg);
+            }
+            if done {
+                map.remove(&id);
+            }
+        }
+    }
+
+    /// Fail every waiting request, and all later ones.
+    fn close(&self) {
+        self.0.lock().expect("pending lock poisoned").take();
+    }
+
+    fn is_closed(&self) -> bool {
+        self.0.lock().expect("pending lock poisoned").is_none()
+    }
+}
+
+/// The next line, without its line ending; `None` at the end of the stream.
+/// Bytes that are not UTF-8 become U+FFFD instead of ending the stream.
+async fn next_line(reader: &mut (impl AsyncBufRead + Unpin)) -> std::io::Result<Option<String>> {
+    let mut raw = Vec::new();
+    if reader.read_until(b'\n', &mut raw).await? == 0 {
+        return Ok(None);
+    }
+    let line = String::from_utf8_lossy(&raw);
+    Ok(Some(line.trim_end_matches(['\r', '\n']).to_string()))
 }
 
 /// One live plugin process.
@@ -33,13 +96,14 @@ pub struct PluginHandle {
     pub name: String,
     pub manifest: Manifest,
     stdin: Mutex<tokio::process::ChildStdin>,
-    pending: Arc<Mutex<HashMap<u64, mpsc::UnboundedSender<PluginMsg>>>>,
+    pending: Pending,
     next_id: AtomicU64,
     /// Shared with the stderr pump; grows monotonically as runs teach the
     /// handle their secret params (the spawn-time redactor only knows
     /// deck-level secrets).
-    redact: Arc<std::sync::Mutex<consolier_core::Redactor>>,
-    _child: tokio::process::Child,
+    redact: Arc<StdMutex<consolier_core::Redactor>>,
+    /// Stops the process when the handle is dropped.
+    _stop: DropGuard,
 }
 
 impl PluginHandle {
@@ -67,12 +131,12 @@ impl PluginHandle {
         // Plugin logs go to our stderr, prefixed.
         // Plugin stderr becomes log events — NEVER raw writes: the TUI may
         // own the terminal.
-        let redact = Arc::new(std::sync::Mutex::new(redact));
+        let redact = Arc::new(StdMutex::new(redact));
         let log_name = name.to_string();
         let pump_redact = redact.clone();
         tokio::spawn(async move {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            let mut stderr = BufReader::new(stderr);
+            while let Ok(Some(line)) = next_line(&mut stderr).await {
                 let line = pump_redact
                     .lock()
                     .expect("redactor lock poisoned")
@@ -81,11 +145,10 @@ impl PluginHandle {
             }
         });
 
-        let mut lines = BufReader::new(stdout).lines();
+        let mut stdout = BufReader::new(stdout);
 
         // Plugin speaks first.
-        let first = lines
-            .next_line()
+        let first = next_line(&mut stdout)
             .await
             .map_err(|e| HostError::Handshake(name.into(), e.to_string()))?
             .ok_or_else(|| {
@@ -112,23 +175,28 @@ impl PluginHandle {
             .await
             .map_err(|e| HostError::Handshake(name.into(), e.to_string()))?;
 
-        let pending: Arc<Mutex<HashMap<u64, mpsc::UnboundedSender<PluginMsg>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
-        let route = pending.clone();
+        let pending = Pending::new();
+        let stop = CancellationToken::new();
+        let (route, stopped) = (pending.clone(), stop.clone());
         tokio::spawn(async move {
-            while let Ok(Some(line)) = lines.next_line().await {
-                let Ok(msg) = serde_json::from_str::<PluginMsg>(&line) else {
-                    continue;
-                };
-                let done = msg.result.is_some() || msg.error.is_some();
-                let mut map = route.lock().await;
-                if let Some(tx) = map.get(&msg.id) {
-                    let _ = tx.send(msg.clone());
+            let answers = async {
+                while let Ok(Some(line)) = next_line(&mut stdout).await {
+                    if let Ok(msg) = serde_json::from_str::<PluginMsg>(&line) {
+                        route.route(msg);
+                    }
                 }
-                if done {
-                    map.remove(&msg.id);
-                }
+            };
+            let exit = async {
+                let _ = child.wait().await;
+                tokio::time::sleep(EXIT_GRACE).await;
+            };
+            tokio::select! {
+                _ = answers => {}
+                _ = exit => {}
+                _ = stopped.cancelled() => {}
             }
+            route.close();
+            let _ = child.kill().await;
         });
 
         tracing::info!(target: "plugin", plugin = %name, "spawned");
@@ -145,7 +213,7 @@ impl PluginHandle {
             pending,
             next_id: AtomicU64::new(1),
             redact,
-            _child: child,
+            _stop: stop.drop_guard(),
         };
 
         let manifest_value = handle
@@ -164,14 +232,24 @@ impl PluginHandle {
         *guard = guard.merged(&extra);
     }
 
+    /// Whether the process has exited or closed its stdout; every request to
+    /// this handle fails from then on.
+    pub fn is_gone(&self) -> bool {
+        self.pending.is_closed()
+    }
+
+    fn gone(&self) -> HostError {
+        HostError::Gone(self.name.clone())
+    }
+
     async fn send(&self, msg: &HostMsg) -> Result<(), HostError> {
         let line = serde_json::to_string(msg).expect("host msg serializes");
         let mut stdin = self.stdin.lock().await;
         stdin
             .write_all(format!("{line}\n").as_bytes())
             .await
-            .map_err(|_| HostError::Gone)?;
-        stdin.flush().await.map_err(|_| HostError::Gone)
+            .map_err(|_| self.gone())?;
+        stdin.flush().await.map_err(|_| self.gone())
     }
 
     /// Send a request, stream lines to `on_line`, await the final result.
@@ -186,7 +264,9 @@ impl PluginHandle {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         tracing::debug!(target: "plugin", plugin = %self.name, id, method, "request");
         let (tx, mut rx) = mpsc::unbounded_channel();
-        self.pending.lock().await.insert(id, tx);
+        if !self.pending.add(id, tx) {
+            return Err(self.gone());
+        }
         self.send(&HostMsg {
             id: Some(id),
             method: method.into(),
@@ -206,7 +286,7 @@ impl PluginHandle {
                                 params: serde_json::json!({"id": id}),
                             })
                             .await;
-                        self.pending.lock().await.remove(&id);
+                        self.pending.remove(id);
                         return Err(HostError::Failed("cancelled".into()));
                     }
                 }
@@ -214,7 +294,7 @@ impl PluginHandle {
                 rx.recv().await
             };
             match msg {
-                None => return Err(HostError::Gone),
+                None => return Err(self.gone()),
                 Some(PluginMsg {
                     stream: Some(ev), ..
                 }) => on_line(&ev.line),

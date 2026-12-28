@@ -89,7 +89,11 @@ impl PluginManager {
     pub async fn get(&self, name: &str) -> Result<Arc<PluginHandle>, HostError> {
         let mut live = self.live.lock().await;
         if let Some(handle) = live.get(name) {
-            return Ok(handle.clone());
+            if !handle.is_gone() {
+                return Ok(handle.clone());
+            }
+            tracing::warn!(target: "plugin", plugin = %name, "exited; starting it again");
+            live.remove(name);
         }
         let binary = Self::find_binary(name).ok_or_else(|| {
             HostError::Failed(format!(

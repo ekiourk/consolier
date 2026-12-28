@@ -54,6 +54,8 @@ Rules:
 - Every request gets exactly one `result` or `error` line, after any `stream` lines.
 - `{"method":"cancel","params":{"id":N}}` (no id) asks to stop request N; still answer it.
 - `{"method":"shutdown"}` means exit.
+- If a plugin exits or closes its stdout, every unanswered request fails. The
+  next call starts a new process, so keep nothing in memory that must survive.
 - Result values should carry `success: bool`: the runner fails the step when it is false.
 
 ## A complete Python plugin
