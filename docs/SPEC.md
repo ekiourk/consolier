@@ -106,7 +106,7 @@ Verdicts: `OK WARN FAIL SKIP ERROR`; a failed step skips the rest;
 
 ## Calls (the connector payloads)
 
-- `exec`: `{cmd: [argv], env, cwd, stdin, sudo}` → `{success, exit_code, stdout, stderr, json}` (stdout parsed as JSON when it is)
+- `exec`: `{cmd: [argv], env, cwd, stdin, sudo}` → `{success, exit_code, stdout, stderr, json}` (stdout parsed as JSON when it is; output bytes that are not UTF-8 become `�`)
 - `net`: `{op: tcp|dns|tls|http_ping, target, timeout}` → connected/addresses/days_until_expiry/status
 - `http`: `{conn?, method, url, headers, body, timeout}` → `{success, status, json, text}`
 - `kubernetes`: `{conn?, op: get|list|logs|exec, api_version, kind, name, namespace, selector, container, cmd}`
