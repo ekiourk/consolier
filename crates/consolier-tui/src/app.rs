@@ -93,15 +93,9 @@ impl Palette {
             | PaletteItem::Procedure { name, section, .. }) = i;
             let hay = format!("{section}/{name}").to_lowercase();
             // Every input char must appear in order (cheap fuzzy).
-            let mut chars = needle.chars().filter(|c| !c.is_whitespace());
-            let mut pos = 0;
-            chars.all(|c| match hay[pos..].find(c) {
-                Some(i) => {
-                    pos += i + 1;
-                    true
-                }
-                None => false,
-            })
+            let mut rest = hay.chars();
+            let mut wanted = needle.chars().filter(|c| !c.is_whitespace());
+            wanted.all(|c| rest.any(|h| h == c))
         });
         out
     }

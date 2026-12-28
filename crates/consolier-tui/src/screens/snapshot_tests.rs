@@ -973,3 +973,36 @@ fn palette_and_confirm_overlays() {
         render(80, 24, |f| super::render(&mut app, f))
     );
 }
+
+/// Names in `Größe/…` that the palette finds for this input.
+fn palette_matches(input: &str) -> Vec<String> {
+    use crate::app::{Palette, PaletteItem};
+
+    let mut deck = deck();
+    deck.sections[0].section = serde_yaml_ng::from_str(
+        "section: Größe\nprocedures:\n  - {name: prüfen, steps: []}\n  - {name: löschen, steps: []}\n",
+    )
+    .unwrap();
+    let palette = Palette {
+        input: input.into(),
+        selected: 0,
+    };
+    palette
+        .matches(&deck)
+        .into_iter()
+        .map(|item| match item {
+            PaletteItem::View { name, .. } | PaletteItem::Procedure { name, .. } => name,
+        })
+        .collect()
+}
+
+#[test]
+fn palette_finds_names_by_their_non_ascii_letters() {
+    assert_eq!(palette_matches("ößü"), ["prüfen"]);
+}
+
+#[test]
+fn palette_needs_a_repeated_letter_to_occur_twice() {
+    // "größe/löschen" has two ö, "größe/prüfen" only one.
+    assert_eq!(palette_matches("öö"), ["löschen"]);
+}
