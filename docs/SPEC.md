@@ -72,7 +72,7 @@ tree, and row-aware `actions`.
   doc: ...
   destructive: true        # confirm dialog; skipped by run-all unless included
   warn_only: false         # downgrade FAIL/ERROR to WARN (environment gap)
-  timeout: 60s
+  timeout: 60s             # limit for all steps together
   requires: {connections: [...], plugins: [...], env: [...], commands: [...]}
   params: [...]
   steps: [...]
@@ -95,7 +95,8 @@ Steps: exactly one connector call (`exec`/`net`/`http`/`kubernetes`/`sql`/
 | `for_each` | jq stream over the context; runs per `item`, collects an array |
 | `retry: {attempts, every}` + `until` | poll until the jq over the result is truthy |
 | `assert` + `fail` | jq over the context; falsy fails with the templated message |
-| `warn_only`, `timeout`, `capture`, `parallel` | as named |
+| `timeout` | limit for the whole step: all attempts, the waits between them, and all `for_each` items together |
+| `warn_only`, `capture`, `parallel` | as named |
 
 The run context every jq/template sees: `{params, steps, profile, env}` plus
 `item` (in for_each) and `row` (in view actions). Templates are minijinja:
