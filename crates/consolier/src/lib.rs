@@ -151,7 +151,7 @@ fn check_choice(spec: &Param, value: &str) -> anyhow::Result<()> {
 
 /// Connection file paths (`descriptor_set`, `ca_bundle`) resolve relative to
 /// the deck directory, so a deck is copyable as a unit.
-pub fn absolutize_connection_paths(deck: &mut Deck) {
+fn absolutize_connection_paths(deck: &mut Deck) {
     let root = deck.root.clone();
     for conn in deck.meta.connections.values_mut() {
         use consolier_spec::Connection;
@@ -170,15 +170,13 @@ pub fn absolutize_connection_paths(deck: &mut Deck) {
     }
 }
 
-/// Resolve `${env:}` / `${file:}` / `${cmd:}` refs in connections and profile.
-/// Returns the resolved secret values for redaction.
-pub fn resolve_deck_secrets(
-    deck: &mut Deck,
-    profile: &mut serde_json::Value,
-) -> anyhow::Result<Vec<String>> {
-    let mut secrets = consolier_core::resolve_refs(profile).map_err(|e| anyhow::anyhow!(e))?;
+/// Resolve `${env:}` / `${file:}` / `${cmd:}` refs in the connections, then
+/// make their file paths absolute. Returns the secret values for redaction.
+pub fn resolve_connections(deck: &mut Deck) -> anyhow::Result<Vec<String>> {
     let mut conns = serde_json::to_value(&deck.meta.connections)?;
-    secrets.extend(consolier_core::resolve_refs(&mut conns).map_err(|e| anyhow::anyhow!(e))?);
+    let secrets = consolier_core::resolve_refs(&mut conns).map_err(|e| anyhow::anyhow!(e))?;
     deck.meta.connections = serde_json::from_value(conns)?;
+    // Only now: a path may come from a ref, and that one may be absolute.
+    absolutize_connection_paths(deck);
     Ok(secrets)
 }
