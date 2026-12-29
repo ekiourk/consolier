@@ -55,6 +55,20 @@ def run(label, cmd):
     return hung
 
 
+def monitor():
+    """Printed as it happens, so it survives if the machine freezes."""
+    while True:
+        time.sleep(10)
+        swap = subprocess.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True).stdout.split()
+        level = subprocess.run(["sysctl", "-n", "kern.memorystatus_level"], capture_output=True, text=True).stdout.strip()
+        rows = subprocess.run(["ps", "-A", "-o", "rss=,comm="], capture_output=True, text=True).stdout.splitlines()
+        top = sorted(((int(r.split(None, 1)[0]) // 1024, os.path.basename(r.split(None, 1)[1])) for r in rows if len(r.split(None, 1)) == 2), reverse=True)[:4]
+        load = os.getloadavg()[0]
+        print(f"[mem] free {level}% swap {swap[5]} load {load:.0f} top {top}", flush=True)
+
+
+show("sysctl", "hw.memsize", "hw.ncpu", "vm.swapusage")
+threading.Thread(target=monitor, daemon=True).start()
 end, rounds, hangs = time.time() + 24 * 60, 0, 0
 while time.time() < end and hangs < 2:
     rounds += 1
