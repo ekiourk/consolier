@@ -15,6 +15,7 @@ license = "MIT OR Apache-2.0"
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 clap_mangen = "0.2"
+futures-util = "0.3"
 glob = "0.3"
 indexmap = { version = "2", features = ["serde"] }
 insta = "1"

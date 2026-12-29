@@ -526,6 +526,7 @@ dependencies = [
  "async-trait",
  "consolier-expr",
  "consolier-spec",
+ "futures-util",
  "indexmap",
  "nix 0.32.0",
  "regex-lite",

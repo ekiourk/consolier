@@ -1,8 +1,10 @@
 use std::time::Duration;
 
 use consolier_spec::{Deck, View};
+use futures_util::future::join_all;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
+use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 
 use crate::connector::{CallCtx, Registry};
@@ -10,8 +12,12 @@ use crate::connector::{CallCtx, Registry};
 /// The limit for a call that sets none.
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Fetch every source of a view once. Failures land in the value
-/// (`{success: false, error}`), never abort the snapshot.
+/// Sources of one view fetched at the same time, so that a large view does
+/// not flood the machine or a server with commands and connections.
+const MAX_FETCHES: usize = 8;
+
+/// Fetch every source of a view once, several at a time. Failures land in
+/// the value (`{success: false, error}`), never abort the snapshot.
 pub async fn snapshot_view(
     registry: &Registry,
     deck: &Deck,
@@ -46,16 +52,25 @@ pub async fn snapshot_view_raw(
     });
 
     let started = std::time::Instant::now();
-    let mut out = IndexMap::new();
-    for (name, call) in &view.sources {
-        let value = run_source(registry, deck, call, &ctx, redact).await;
-        if let Some(err) = value.get("error").and_then(Value::as_str)
-            && value.get("success") == Some(&Value::Bool(false))
-        {
-            tracing::warn!(target: "view", view = %view.name, source = %name, "{}", redact.redact_str(err));
+    let turns = Semaphore::new(MAX_FETCHES);
+    // A plugin answers one call at a time, and plugins start one at a time.
+    // Calls sent together would use up their time limits waiting in line.
+    let plugin_turn = Semaphore::new(1);
+    let fetches = view.sources.iter().map(|(name, call)| {
+        let turns = if call.plugin.is_some() { &plugin_turn } else { &turns };
+        let ctx = &ctx;
+        async move {
+            let _turn = turns.acquire().await.expect("never closed");
+            let value = run_source(registry, deck, call, ctx, redact).await;
+            if let Some(err) = value.get("error").and_then(Value::as_str)
+                && value.get("success") == Some(&Value::Bool(false))
+            {
+                tracing::warn!(target: "view", view = %view.name, source = %name, "{}", redact.redact_str(err));
+            }
+            (name.clone(), value)
         }
-        out.insert(name.clone(), value);
-    }
+    });
+    let out: IndexMap<String, Value> = join_all(fetches).await.into_iter().collect();
     tracing::debug!(target: "view", view = %view.name, sources = out.len(),
         ms = started.elapsed().as_millis() as u64, "refreshed");
     out
