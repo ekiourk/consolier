@@ -15,7 +15,7 @@ jobs:
             runner: ubuntu-latest
             artifact: consolier-x86_64-linux
           - target: aarch64-apple-darwin
-            runner: macos-14
+            runner: macos-15
             artifact: consolier-aarch64-macos
     runs-on: ${{ matrix.runner }}
     env:
