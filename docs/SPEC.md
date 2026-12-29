@@ -110,7 +110,7 @@ Verdicts: `OK WARN FAIL SKIP ERROR`; a failed step skips the rest;
 - `exec`: `{cmd: [argv], env, cwd, stdin, sudo}` → `{success, exit_code, stdout, stderr, json}` (stdout parsed as JSON when it is; output bytes that are not UTF-8 become `�`). A timeout or cancel also stops the processes the command started, except those running as another user (`sudo`) or whose parent has already exited
 - `net`: `{op: tcp|dns|tls|http_ping, target, timeout}` → connected/addresses/days_until_expiry/status
 - `http`: `{conn?, method, url, headers, body, timeout}` → `{success, status, json, text}`
-- `kubernetes`: `{conn?, op: get|list|logs|exec, api_version, kind, name, namespace, selector, container, cmd}`; `exec` → `{success, stdout, stderr, json, status, error}`, and fails if the connection is lost before the command finishes
+- `kubernetes`: `{conn?, op: get|list|logs|exec, api_version, kind, name, namespace, selector, container, cmd}`; `logs` → `{success, stdout}`, the last 500 lines; `exec` → `{success, stdout, stderr, json, status, error}`, and fails if the connection is lost before the command finishes
 - `sql`: `{conn, query, params}` → `{success, rows, row_count}`
 - `grpc`: `{conn, method: "pkg.Service/Method", message}` → `{success, response}`; `grpc.health.v1.Health/Check` needs no descriptors
 - `plugin`: `{plugin, op, connector?, request}` → whatever the plugin returns (see docs/PLUGINS.md)

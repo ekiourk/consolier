@@ -1,6 +1,7 @@
-//! `kubernetes` exec against a local stand-in for the API server: a WebSocket
-//! that sends scripted messages in the remote-command protocol, where the
-//! first byte of each message names its channel.
+//! `kubernetes` exec and logs against a local stand-in for the API server.
+//! For exec it is a WebSocket that sends scripted messages in the
+//! remote-command protocol, where the first byte of each message names its
+//! channel. For logs it sends one scripted HTTP response.
 
 #![cfg(feature = "kubernetes")]
 
@@ -10,6 +11,7 @@ use std::time::Duration;
 use consolier_core::CallCtx;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
@@ -23,7 +25,7 @@ const SUCCEEDED: &[u8] = br#"{"metadata":{},"status":"Success"}"#;
 const EXITED_WITH_3: &[u8] = br#"{"metadata":{},"status":"Failure","reason":"NonZeroExitCode","message":"command terminated with non-zero exit code: exit status 3","details":{"causes":[{"reason":"ExitCode","message":"3"}]}}"#;
 
 /// Accept one exec request, send the messages, then drop the connection.
-async fn serve(listener: TcpListener, messages: Vec<(u8, Vec<u8>)>) {
+async fn serve_exec(listener: TcpListener, messages: Vec<(u8, Vec<u8>)>) {
     let (stream, _) = listener.accept().await.unwrap();
     // The callback's error type is fixed by tungstenite.
     #[allow(clippy::result_large_err)]
@@ -48,6 +50,21 @@ async fn serve(listener: TcpListener, messages: Vec<(u8, Vec<u8>)>) {
     // Once the status is out the client hangs up; wait for that, so nothing
     // already sent is lost. Without a status there is nothing to wait for.
     let _ = tokio::time::timeout(Duration::from_millis(200), socket.next()).await;
+}
+
+/// Accept one logs request and answer it, then drop the connection.
+async fn serve_logs(listener: TcpListener, status: &str, length: usize, body: &[u8]) {
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut stream = BufReader::new(stream);
+    let mut request = String::new();
+    while !request.ends_with("\r\n\r\n") {
+        stream.read_line(&mut request).await.unwrap();
+    }
+    assert!(request.starts_with("GET /api/v1/namespaces/default/pods/web/log?"));
+    let head = format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\n\r\n");
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream.write_all(body).await.unwrap();
+    stream.flush().await.unwrap();
 }
 
 struct Kubeconfig(PathBuf);
@@ -80,8 +97,23 @@ impl Drop for Kubeconfig {
 /// The connector's result when the pod's command produces these messages.
 async fn exec(name: &str, messages: Vec<(u8, Vec<u8>)>) -> Value {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let kubeconfig = Kubeconfig::new(name, listener.local_addr().unwrap().port());
-    tokio::spawn(serve(listener, messages));
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(serve_exec(listener, messages));
+    call(name, port, json!({"op": "exec", "cmd": ["run"]})).await
+}
+
+/// The connector's result for a logs request answered with this status, this
+/// `Content-Length` and this body.
+async fn logs(name: &str, status: &'static str, length: usize, body: &'static [u8]) -> Value {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(serve_logs(listener, status, length, body));
+    call(name, port, json!({"op": "logs"})).await
+}
+
+/// Make this call for the pod `web`, with the API server on `port`.
+async fn call(name: &str, port: u16, mut payload: Value) -> Value {
+    let kubeconfig = Kubeconfig::new(name, port);
 
     let mut connections = indexmap::IndexMap::new();
     connections.insert(
@@ -100,11 +132,12 @@ async fn exec(name: &str, messages: Vec<(u8, Vec<u8>)>) -> Value {
         redact: Default::default(),
     };
     let registry = consolier_connectors::builtin_registry();
-    let payload = json!({"conn": "cluster", "op": "exec", "name": "web", "cmd": ["run"]});
+    payload["conn"] = json!("cluster");
+    payload["name"] = json!("web");
     let connector = registry.get("kubernetes").unwrap();
     tokio::time::timeout(Duration::from_secs(10), connector.execute(payload, &ctx))
         .await
-        .expect("kubernetes exec hung")
+        .expect("the kubernetes call hung")
         .unwrap()
 }
 
@@ -185,4 +218,31 @@ async fn connection_lost_before_the_status_is_a_failure() {
         (&out["success"], &out["stdout"]),
         (&json!(false), &json!("partial"))
     );
+}
+
+#[tokio::test]
+async fn logs_are_returned_unchanged() {
+    let out = logs("logs-ok", "200 OK", 8, b"one\ntwo\n").await;
+    assert_eq!(out, json!({"success": true, "stdout": "one\ntwo\n"}));
+}
+
+#[tokio::test]
+async fn invalid_utf8_in_logs_is_replaced() {
+    let out = logs("logs-bytes", "200 OK", 14, b"one\nb\xffd\nthree\n").await;
+    assert_eq!(
+        out,
+        json!({"success": true, "stdout": "one\nb\u{fffd}d\nthree\n"})
+    );
+}
+
+#[tokio::test]
+async fn server_error_with_invalid_utf8_is_still_a_failure() {
+    let out = logs("logs-error", "502 Bad Gateway", 5, b"bad\xff\n").await;
+    assert_eq!(out["success"], false);
+}
+
+#[tokio::test]
+async fn logs_cut_short_are_a_failure() {
+    let out = logs("logs-cut", "200 OK", 100, b"partial").await;
+    assert_eq!(out["success"], false);
 }
