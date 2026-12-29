@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::output::OutputPanels;
 use crate::app::Nav;
+use crate::data::wrap;
 use crate::theme;
 
 /// The visible window of a scrollback: `scroll` is the index one past the
@@ -70,9 +71,8 @@ struct StepRow {
     /// Positions of this step's lines in the output.
     lines: Vec<usize>,
     report: Option<StepReport>,
-    /// The result as indented JSON, or the message if there is none. Shown
-    /// for steps that print nothing.
-    details: Vec<String>,
+    /// The result as indented JSON, shown for steps that print nothing.
+    result: Vec<String>,
 }
 
 /// What the right-hand pane shows.
@@ -120,7 +120,7 @@ impl RunScreen {
                 },
                 lines: Vec::new(),
                 report: None,
-                details: Vec::new(),
+                result: Vec::new(),
             })
             .collect();
         RunScreen {
@@ -160,13 +160,11 @@ impl RunScreen {
         if row.report.is_some() {
             return;
         }
-        let details = if report.result.is_null() {
-            report.message.clone().unwrap_or_default()
-        } else {
-            serde_json::to_string_pretty(&report.result).unwrap_or_default()
-        };
-        let lines = details.lines().map(|l| self.redact.redact_str(l));
-        row.details = lines.collect();
+        if !report.result.is_null() {
+            let json = serde_json::to_string_pretty(&report.result).unwrap_or_default();
+            let lines = json.lines().map(|l| self.redact.redact_str(l));
+            row.result = lines.collect();
+        }
         row.report = Some(report);
     }
 
@@ -175,6 +173,12 @@ impl RunScreen {
     }
 
     pub fn on_done(&mut self, report: Report) {
+        match self.scroll {
+            // Someone is reading further up: leave them there.
+            Some(Scroll::Top | Scroll::At(_)) => self.shown = Some(self.shown()),
+            _ if self.shown.is_none() => self.scroll = None,
+            _ => {}
+        }
         // Steps skipped after a failure are only in the report.
         for step in &report.steps {
             self.finish_step(step.clone());
@@ -182,9 +186,6 @@ impl RunScreen {
         self.panels = OutputPanels::new(&self.outputs, &report, &self.redact);
         self.report = Some(report);
         self.current = None;
-        if self.shown.is_none() {
-            self.scroll = None;
-        }
     }
 
     /// What to show until the user picks something.
@@ -210,7 +211,10 @@ impl RunScreen {
     }
 
     fn show(&mut self, shown: Shown) {
-        self.shown = Some(shown);
+        // During a run the overview is not a choice to keep: the declared
+        // output only exists once the run finishes.
+        let keep = self.finished() || shown != Shown::Log;
+        self.shown = keep.then_some(shown);
         self.scroll = None;
     }
 
@@ -227,7 +231,7 @@ impl RunScreen {
     fn text(&self) -> Vec<&str> {
         match self.shown() {
             Shown::Step(i) if self.steps[i].lines.is_empty() => {
-                self.steps[i].details.iter().map(String::as_str).collect()
+                self.steps[i].result.iter().map(String::as_str).collect()
             }
             Shown::Step(i) => {
                 let lines = self.steps[i].lines.iter();
@@ -315,9 +319,11 @@ impl RunScreen {
         if self.shown() == Shown::Output && self.panels.has_several() {
             hints.push_str("   tab next panel");
         }
-        let mut reports = self.steps.iter().rev().filter_map(|s| s.report.as_ref());
-        let msg = reports
-            .find_map(|r| r.message.clone())
+        let reports = || self.steps.iter().filter_map(|s| s.report.as_ref());
+        let msg = reports()
+            .find(|r| r.verdict.is_bad())
+            .and_then(|r| r.message.clone())
+            .or_else(|| reports().rev().find_map(|r| r.message.clone()))
             .unwrap_or_else(|| format!("params: {}", self.params));
         super::hint_bar(frame, bar, &format!("{hints}   {msg}"));
     }
@@ -358,7 +364,35 @@ impl RunScreen {
         frame.render_widget(List::new(items).block(Block::bordered().title(title)), area);
     }
 
+    /// What the selected step says about its verdict, such as why it failed.
+    fn message(&self) -> Option<(&str, Verdict)> {
+        let Shown::Step(i) = self.shown() else {
+            return None;
+        };
+        let report = self.steps[i].report.as_ref()?;
+        Some((report.message.as_deref()?, report.verdict))
+    }
+
     fn render_text(&mut self, frame: &mut Frame, area: Rect) {
+        let mut area = area;
+        if let Some((message, verdict)) = self.message() {
+            let width = area.width.saturating_sub(2).max(1) as usize;
+            let lines: Vec<String> = message.lines().flat_map(|l| wrap(l, width)).collect();
+            // Leave at least half the pane to the output, if there is any.
+            let height = match self.text().is_empty() {
+                true => area.height,
+                false => (lines.len() as u16).saturating_add(2).min(area.height / 2),
+            };
+            let parts = Layout::vertical([Constraint::Length(height), Constraint::Fill(1)]);
+            let [top, rest] = parts.areas(area);
+            let block = Block::bordered().title(format!(" {verdict} "));
+            let text = Paragraph::new(lines.join("\n")).block(block);
+            frame.render_widget(text.style(theme::verdict_style(verdict)), top);
+            if rest.is_empty() {
+                return;
+            }
+            area = rest;
+        }
         let text = self.text();
         let len = text.len();
         let mut position = self.position();
@@ -370,7 +404,7 @@ impl RunScreen {
         let title = match self.shown() {
             Shown::Step(i) => {
                 let step = &self.steps[i];
-                let what = match step.lines.is_empty() && !step.details.is_empty() {
+                let what = match step.lines.is_empty() && !step.result.is_empty() {
                     true => "result",
                     false => "output",
                 };

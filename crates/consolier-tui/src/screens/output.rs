@@ -9,9 +9,19 @@ use ratatui::widgets::{Block, Cell, Gauge, Paragraph, Row, Table, TableState, Wr
 use serde_json::Value;
 
 use super::run::Scroll;
-use super::view::tree_lines;
+use super::view::{TreeLimits, tree_lines};
 use crate::data;
 use crate::theme;
+
+/// Unlike in a view, the whole tree can be scrolled through. The depth is
+/// more than parsed JSON can have.
+const TREE: TreeLimits = TreeLimits {
+    depth: 200,
+    lines: 20_000,
+};
+
+/// As many columns as stay readable side by side.
+const MAX_COLUMNS: usize = 8;
 
 enum Body {
     /// Why there is nothing to show.
@@ -19,11 +29,23 @@ enum Body {
     Table {
         /// Empty for key/value pairs.
         columns: Vec<String>,
+        /// How many columns the data has.
+        all_columns: usize,
         rows: Vec<Vec<String>>,
         state: TableState,
     },
     Lines(Vec<String>, Scroll),
+    Prose(Prose),
     Gauge(f64),
+}
+
+/// Text whose long lines are wrapped.
+struct Prose {
+    lines: Vec<String>,
+    /// `lines` wrapped to `width`.
+    wrapped: Vec<String>,
+    width: usize,
+    scroll: Scroll,
 }
 
 struct Panel {
@@ -67,6 +89,7 @@ impl OutputPanels {
     pub fn scroll(&mut self, scroll: impl FnOnce(&mut Scroll, usize)) {
         match self.panels.get_mut(self.focus).map(|p| &mut p.body) {
             Some(Body::Lines(lines, position)) => scroll(position, lines.len()),
+            Some(Body::Prose(text)) => scroll(&mut text.scroll, text.wrapped.len()),
             Some(Body::Table { rows, state, .. }) => {
                 // The same keys select a row; the table scrolls to it.
                 let mut position = Scroll::At(state.selected().unwrap_or(0));
@@ -114,10 +137,16 @@ impl Panel {
             ),
             Body::Table {
                 columns,
+                all_columns,
                 rows,
                 state,
             } => {
                 let count = rows.len();
+                if *all_columns > columns.len() {
+                    // Below the table: the title may be cut off.
+                    let shown = columns.len();
+                    block = block.title_bottom(format!(" {shown} of {all_columns} columns "));
+                }
                 let pairs = columns.is_empty();
                 let rows = rows.iter().map(|cells| {
                     Row::new(cells.iter().enumerate().map(|(i, text)| {
@@ -150,9 +179,24 @@ impl Panel {
                     area,
                 );
             }
+            Body::Prose(text) => {
+                let width = area.width.saturating_sub(2).max(1) as usize;
+                if text.width != width {
+                    text.width = width;
+                    let lines = text.lines.iter();
+                    text.wrapped = lines.flat_map(|l| data::wrap(l, width)).collect();
+                }
+                let visible = area.height.saturating_sub(2) as usize;
+                let shown = text.scroll.window(text.wrapped.len(), visible);
+                let title = format!(" {title} ");
+                frame.render_widget(
+                    Paragraph::new(text.wrapped[shown].join("\n")).block(block.title(title)),
+                    area,
+                );
+            }
             Body::Gauge(percent) => frame.render_widget(
                 Gauge::default()
-                    .ratio((*percent / 100.0).clamp(0.0, 1.0))
+                    .ratio(data::ratio(*percent, 100.0))
                     .label(format!("{percent:.1}"))
                     .block(block.title(format!(" {title} "))),
                 area,
@@ -170,20 +214,35 @@ fn body(spec: &OutputSpec, report: &Report, redact: &Redactor) -> Result<Body, S
             OUTPUT_WIDGETS.join(", ")
         ));
     }
-    let value = resolve(&spec.from, &report.steps)?;
+    // Masked again after jq, which can turn an object key into a value.
+    let mut value = resolve(&spec.from, &report.steps)?;
+    redact.redact_value(&mut value);
     let masked = |lines: Vec<String>| -> Vec<String> {
         lines.iter().map(|line| redact.redact_str(line)).collect()
     };
     let empty = || format!("{} is empty", spec.from);
     Ok(match spec.widget.as_str() {
         "table" => {
-            let (columns, rows, _) = data::table_rows(&value, &[]);
+            // From every row: a key may be missing in the first.
+            let mut columns: Vec<String> = Vec::new();
+            for row in value.as_array().into_iter().flatten() {
+                for key in row.as_object().into_iter().flat_map(|row| row.keys()) {
+                    if !columns.contains(key) {
+                        columns.push(key.clone());
+                    }
+                }
+            }
+            let all_columns = columns.len();
+            columns.truncate(MAX_COLUMNS);
+            let (columns, rows, _) = data::table_rows(&value, &columns);
             if rows.is_empty() {
                 return Err(empty());
             }
             Body::Table {
                 columns: masked(columns),
-                rows,
+                all_columns,
+                // A cell can hold a whole object, with its keys.
+                rows: rows.into_iter().map(masked).collect(),
                 state: TableState::default().with_selected(0),
             }
         }
@@ -194,6 +253,7 @@ fn body(spec: &OutputSpec, report: &Report, redact: &Redactor) -> Result<Body, S
             }
             Body::Table {
                 columns: vec![],
+                all_columns: 0,
                 rows: pairs.into_iter().map(|(k, v)| masked(vec![k, v])).collect(),
                 state: TableState::default().with_selected(0),
             }
@@ -201,22 +261,33 @@ fn body(spec: &OutputSpec, report: &Report, redact: &Redactor) -> Result<Body, S
         "gauge" => Body::Gauge(
             data::as_number(&value).ok_or_else(|| format!("{} is not a number", spec.from))?,
         ),
-        widget => {
+        "tree" => {
             let mut lines = Vec::new();
-            if widget == "tree" {
-                tree_lines(&value, 0, &mut lines, redact);
-            } else {
-                lines = masked(data::as_lines(&value));
-            }
+            tree_lines(&value, 0, TREE, &mut lines, redact);
             if lines.is_empty() {
                 return Err(empty());
             }
-            let scroll = if widget == "log" {
-                Scroll::Tail
+            if lines.len() > TREE.lines {
+                lines.truncate(TREE.lines);
+                lines.push("… (the rest is left out)".into());
+            }
+            Body::Lines(lines, Scroll::Top)
+        }
+        widget => {
+            let lines = masked(data::as_lines(&value));
+            if lines.is_empty() {
+                return Err(empty());
+            }
+            if widget == "log" {
+                Body::Lines(lines, Scroll::Tail)
             } else {
-                Scroll::Top
-            };
-            Body::Lines(lines, scroll)
+                Body::Prose(Prose {
+                    lines,
+                    wrapped: Vec::new(),
+                    width: 0,
+                    scroll: Scroll::Top,
+                })
+            }
         }
     })
 }

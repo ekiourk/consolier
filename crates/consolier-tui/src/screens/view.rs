@@ -13,10 +13,29 @@ use crate::app::Nav;
 use crate::data;
 use crate::theme;
 
-/// JSON as an indented tree, arrays as `[i]`, depth-capped. Object keys
+/// How much of a tree is drawn.
+#[derive(Clone, Copy)]
+pub(crate) struct TreeLimits {
+    pub depth: usize,
+    pub lines: usize,
+}
+
+/// A view shows only the first screenful.
+const VIEW_TREE: TreeLimits = TreeLimits {
+    depth: 7,
+    lines: 500,
+};
+
+/// JSON as an indented tree, arrays as `[i]`, up to the limits. Object keys
 /// are display text here, so they are masked like other drawn strings.
-pub(crate) fn tree_lines(value: &Value, depth: usize, out: &mut Vec<String>, redact: &Redactor) {
-    if depth > 7 || out.len() > 500 {
+pub(crate) fn tree_lines(
+    value: &Value,
+    depth: usize,
+    limits: TreeLimits,
+    out: &mut Vec<String>,
+    redact: &Redactor,
+) {
+    if depth > limits.depth || out.len() > limits.lines {
         return;
     }
     let pad = "  ".repeat(depth);
@@ -27,7 +46,7 @@ pub(crate) fn tree_lines(value: &Value, depth: usize, out: &mut Vec<String>, red
                 match v {
                     Value::Object(_) | Value::Array(_) => {
                         out.push(format!("{pad}▸ {k}"));
-                        tree_lines(v, depth + 1, out, redact);
+                        tree_lines(v, depth + 1, limits, out, redact);
                     }
                     other => out.push(format!("{pad}{k}: {}", crate::data::cell(other))),
                 }
@@ -38,7 +57,7 @@ pub(crate) fn tree_lines(value: &Value, depth: usize, out: &mut Vec<String>, red
                 match v {
                     Value::Object(_) | Value::Array(_) => {
                         out.push(format!("{pad}▸ [{i}]"));
-                        tree_lines(v, depth + 1, out, redact);
+                        tree_lines(v, depth + 1, limits, out, redact);
                     }
                     other => out.push(format!("{pad}[{i}]: {}", crate::data::cell(other))),
                 }
@@ -492,7 +511,7 @@ impl ViewScreen {
             Widget::Gauge { from, max, label } => {
                 let value = data::resolve_from(from, &self.snapshot, selected);
                 let n = data::as_number(&value).unwrap_or(0.0);
-                let ratio = (n / max.unwrap_or(100.0)).clamp(0.0, 1.0);
+                let ratio = data::ratio(n, max.unwrap_or(100.0));
                 frame.render_widget(
                     Gauge::default()
                         .ratio(ratio)
@@ -507,7 +526,13 @@ impl ViewScreen {
             Widget::Tree { from } => {
                 let value = data::resolve_from(from, &self.snapshot, selected);
                 let mut lines = Vec::new();
-                tree_lines(&self.redacted(&value), 0, &mut lines, &self.redact);
+                tree_lines(
+                    &self.redacted(&value),
+                    0,
+                    VIEW_TREE,
+                    &mut lines,
+                    &self.redact,
+                );
                 let visible = area.height.saturating_sub(2) as usize;
                 lines.truncate(visible.max(1));
                 frame.render_widget(

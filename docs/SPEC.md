@@ -88,8 +88,9 @@ tree, and row-aware `actions`.
 `output`: what the TUI shows when the run finishes, one panel per entry.
 `widget` is `table`, `keyvalue`, `log`, `text`, `markdown`, `tree` or `gauge`
 (0 to 100). The jq half runs on the step's result with secrets already masked.
-A panel with nothing to show says why. If a step failed, the TUI shows that
-step first. Headless runs ignore `output`.
+A `table` shows up to 8 columns; pick them in the jq half if there are more. A
+panel with nothing to show says why. If a step failed, the TUI shows that step
+first. Headless runs ignore `output`.
 
 Params: `{name, type, required, default, pattern, doc, choices, choices_from}`
 with types `string int float bool duration choice multichoice secret path`.

@@ -155,7 +155,7 @@ fn failed_run_starts_at_the_step_that_failed() {
     ];
     let output = json!([{"widget": "table", "from": MODELS_TABLE}]);
     let mut run = Run::new(steps, output, &[], &outcomes);
-    assert_shows(&mut run, &["step #2: result", "│the model is not ready"]);
+    assert_shows(&mut run, &["│the model is not ready"]);
 }
 
 #[test]
@@ -289,4 +289,157 @@ fn transformed_result_is_not_summarised() {
     let call = json!({"http": {"url": "http://host"}, "transform": ".x"});
     let mut run = Run::new(json!([call]), json!([]), &[], &[ok(json!({"status": 200}))]);
     assert!(!run.shown().contains("HTTP 200"));
+}
+
+/// One `exec` step whose assert failed, followed by a skipped step.
+fn failed_assert(output: Value) -> Run {
+    let steps = json!([
+        {"id": "lag", "exec": {"cmd": ["x"]}, "assert": ".ok"},
+        {"id": "later", "exec": {"cmd": ["x"]}},
+    ]);
+    let result = json!({"success": true, "exit_code": 0});
+    let outcomes = [
+        (Verdict::Fail, Some("replica lag too high"), result),
+        (Verdict::Skip, Some("previous step failed"), Value::Null),
+    ];
+    Run::new(steps, output, &[(0, "lag=90")], &outcomes)
+}
+
+#[test]
+fn reason_for_a_failure_is_shown_above_what_the_step_printed() {
+    let mut run = failed_assert(json!([]));
+    assert_shows(&mut run, &["│replica lag too high", "│lag=90"]);
+}
+
+#[test]
+fn hint_bar_has_the_reason_for_the_failure_not_for_skipped_steps() {
+    let shown = failed_assert(json!([])).shown();
+    let bar = shown.lines().last().unwrap();
+    assert!(bar.contains("replica lag too high"), "{bar}");
+}
+
+/// What a panel shows for a result with the secret `hunter22` in its keys.
+fn panel_with_secret_keys(widget: &str, jq: &str) -> String {
+    let steps = json!([{"id": "s", "http": {"url": "http://host"}}]);
+    let output = json!([{"widget": widget, "from": format!("s | {jq}")}]);
+    let result = json!({"success": true, "json": {"hunter22": "x"}});
+    Run::masking(&["hunter22"], steps, output, &[], &[ok(result)]).shown()
+}
+
+#[test]
+fn secret_key_turned_into_a_table_cell_is_masked() {
+    let shown = panel_with_secret_keys("table", ".json | to_entries");
+    assert!(
+        shown.contains("•••") && !shown.contains("hunter22"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn secret_key_inside_a_table_cell_is_masked() {
+    let shown = panel_with_secret_keys("table", "[{nested: .json}]");
+    assert!(
+        shown.contains("•••") && !shown.contains("hunter22"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn secret_key_turned_into_a_tree_value_is_masked() {
+    let shown = panel_with_secret_keys("tree", ".json | keys");
+    assert!(
+        shown.contains("•••") && !shown.contains("hunter22"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn gauge_of_nan_is_explained() {
+    // Prometheus returns numbers as text, and NaN for a division by zero.
+    let shown = panel_message("gauge", "models | \"NaN\"");
+    assert!(shown.contains("is not a number"), "{shown}");
+}
+
+/// A run in progress that has printed 50 lines.
+fn running(output: Value) -> RunScreen {
+    let step = json!({"id": "s", "exec": {"cmd": ["x"]}});
+    let procedure = json!({"name": "check", "steps": [step], "output": output});
+    let procedure = serde_json::from_value(procedure).unwrap();
+    let mut screen = RunScreen::new(&procedure, json!({}), &Redactor::default());
+    for n in 1..=50 {
+        let line = format!("line {n:02}");
+        screen.on_run_event(RunEvent::Output { step: 0, line });
+    }
+    screen
+}
+
+/// Press keys, then finish the run; returns what is shown afterwards.
+fn finish_after(mut screen: RunScreen, keys: &[KeyCode]) -> String {
+    for key in keys {
+        let _ = screen.on_key(KeyEvent::from(*key));
+        render(100, 16, |f| screen.render(f));
+    }
+    screen.on_done(Report {
+        procedure: "check".into(),
+        verdict: Verdict::Ok,
+        steps: vec![StepReport {
+            index: 0,
+            id: Some("s".into()),
+            verdict: Verdict::Ok,
+            message: None,
+            duration: Duration::from_millis(2),
+            result: json!({"success": true, "json": [{"name": "disk"}]}),
+        }],
+        duration: Duration::from_millis(10),
+        params: json!({}),
+    });
+    render(100, 16, |f| screen.render(f))
+}
+
+#[test]
+fn finishing_does_not_move_output_that_is_scrolled_back() {
+    let shown = finish_after(running(json!([])), &[KeyCode::Char('g')]);
+    assert!(shown.contains("line 01"), "{shown}");
+}
+
+#[test]
+fn declared_output_is_shown_after_looking_through_the_steps_during_the_run() {
+    let output = json!([{"widget": "table", "from": "s | .json"}]);
+    let keys = [KeyCode::Right, KeyCode::Right];
+    let shown = finish_after(running(output), &keys);
+    assert!(shown.contains("s | .json (1)"), "{shown}");
+}
+
+#[test]
+fn long_text_is_wrapped() {
+    let shown = panel_message("text", r#"models | "word " * 30 + "e" + "nd!""#);
+    assert!(shown.contains("end!"), "{shown}");
+}
+
+#[test]
+fn large_tree_is_shown_to_its_end() {
+    let steps = json!([{"id": "pods", "http": {"url": "http://host"}}]);
+    let output = json!([{"widget": "tree", "from": "pods | .json"}]);
+    let pods: Vec<Value> = (0..600)
+        .map(|n| json!({"name": format!("pod-{n}")}))
+        .collect();
+    let run = Run::new(steps, output, &[], &[ok(json!({"json": pods}))]);
+    let mut run = run.press(&[KeyCode::Char('G')]);
+    assert_shows(&mut run, &["name: pod-599"]);
+}
+
+#[test]
+fn table_has_the_columns_of_every_row() {
+    let shown = panel_message(
+        "table",
+        r#"models | [{a: 1}, {a: 2, error: ("disk" + " full")}]"#,
+    );
+    assert!(shown.contains("disk full"), "{shown}");
+}
+
+#[test]
+fn table_says_when_columns_are_left_out() {
+    let jq = "models | [[range(10)] | map({key: \"c\\(.)\", value: .}) | from_entries]";
+    let shown = panel_message("table", jq);
+    assert!(shown.contains("8 of 10 columns"), "{shown}");
 }

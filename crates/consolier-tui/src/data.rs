@@ -1,6 +1,7 @@
 //! Resolving `from` bindings and shaping JSON for widgets.
 
 use indexmap::IndexMap;
+use ratatui::text::Span;
 use serde_json::Value;
 
 /// Resolve a `from` expression (`source [| jq]`) against a snapshot.
@@ -115,13 +116,46 @@ pub fn as_pairs(value: &Value) -> Vec<(String, String)> {
     }
 }
 
-/// A number for gauges: plain number, or a numeric field of an exec result.
+/// A finite number for gauges and charts, which may be given as text.
 pub fn as_number(value: &Value) -> Option<f64> {
-    match value {
+    let number: Option<f64> = match value {
         Value::Number(n) => n.as_f64(),
         Value::String(s) => s.trim().trim_end_matches('%').parse().ok(),
         _ => None,
+    };
+    number.filter(|n| n.is_finite())
+}
+
+/// How full a gauge is, from 0 to 1. The gauge widget panics on NaN.
+pub fn ratio(n: f64, max: f64) -> f64 {
+    let ratio = n / max;
+    if ratio.is_nan() {
+        return 0.0;
     }
+    ratio.clamp(0.0, 1.0)
+}
+
+/// Break a line into pieces that fit, at spaces where possible.
+pub fn wrap(line: &str, width: usize) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut piece = String::new();
+    let mut used = 0;
+    for c in line.chars() {
+        let wide = Span::raw(c.to_string()).width();
+        if used + wide > width && !piece.is_empty() {
+            // Carry the word that does not fit over to the next piece.
+            let word = match piece.rfind(' ') {
+                Some(space) if c != ' ' => piece.split_off(space + 1),
+                _ => String::new(),
+            };
+            pieces.push(std::mem::replace(&mut piece, word));
+            used = Span::raw(piece.as_str()).width();
+        }
+        piece.push(c);
+        used += wide;
+    }
+    pieces.push(piece);
+    pieces
 }
 
 /// The error of a failed source result, if it is one.
@@ -136,5 +170,37 @@ pub fn source_error(value: &Value) -> Option<String> {
         )
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn line_is_wrapped_at_spaces() {
+        assert_eq!(wrap("one two three", 8), ["one two ", "three"]);
+    }
+
+    #[test]
+    fn word_longer_than_the_width_is_broken() {
+        assert_eq!(wrap("abcdefgh", 3), ["abc", "def", "gh"]);
+    }
+
+    #[test]
+    fn wide_characters_are_counted_by_their_width() {
+        assert_eq!(wrap("日本語", 4), ["日本", "語"]);
+    }
+
+    #[test]
+    fn nan_is_not_a_number() {
+        assert_eq!(as_number(&json!("NaN")), None);
+    }
+
+    #[test]
+    fn gauge_without_a_range_is_empty() {
+        // 0 / 0 is NaN, which the gauge widget panics on.
+        assert_eq!(ratio(0.0, 0.0), 0.0);
     }
 }
