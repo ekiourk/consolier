@@ -1,47 +1,66 @@
-"""Temporary: repeat the test programs; describe any that takes over 75 s."""
-import json, os, subprocess, sys, time
+"""Temporary: repeat the CI commands from a fresh build; describe a stuck one."""
+import os, shutil, subprocess, threading, time
 
-tests = []
-for line in open(sys.argv[1]):
-    m = json.loads(line)
-    if m.get("reason") == "compiler-artifact" and m.get("executable") and m["profile"]["test"]:
-        tests.append((m["target"]["name"], m["executable"], os.path.dirname(m["manifest_path"])))
-print(len(tests), "test programs", flush=True)
+LIMIT = 300  # the whole step normally takes under 130 s
 
 
 def show(*cmd):
     print("$", *cmd, flush=True)
     try:
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
-        print(r.stdout.decode(errors="replace")[:30000], flush=True)
+        print(r.stdout.decode(errors="replace")[:25000], flush=True)
     except subprocess.TimeoutExpired:
         print("(timed out)", flush=True)
 
 
-end, rounds, hangs, runs = time.time() + 9 * 60, 0, 0, {}
-while time.time() < end and hangs < 3:
+def descendants(root):
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,comm="], capture_output=True, text=True).stdout
+    rows = [line.split(None, 2) for line in out.splitlines()]
+    found, level = [], [str(root)]
+    while level:
+        level = [r for r in rows if r[1] in [x if isinstance(x, str) else x[0] for x in level]]
+        found += level
+    return found
+
+
+def run(label, cmd):
+    """Output goes through a pipe, as in CI."""
+    start = time.time()
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    lines = []
+
+    def read():
+        for line in p.stdout:
+            lines.append(f"{time.time() - start:6.1f} {line.rstrip()}")
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(LIMIT)
+    hung = reader.is_alive()
+    seconds = round(time.time() - start)
+    print(f"##### {label}: {'HANG' if hung else p.wait()} after {seconds} s", flush=True)
+    if hung or p.returncode:
+        print("\n".join(lines[-60:]), flush=True)
+    if hung:
+        print("cargo itself has exited:", p.poll() is not None)
+        show("ps", "-A", "-o", "pid,ppid,stat,etime,%cpu,%mem,comm")
+        show("vm_stat")
+        stuck = descendants(p.pid)
+        for pid, _, name in stuck[:6]:
+            show("sudo", "sample", pid, "2")
+            show("sudo", "lsof", "-n", "-P", "-p", pid)
+        for pid, _, _ in stuck:
+            subprocess.run(["kill", "-9", pid])
+        p.kill()
+    return hung
+
+
+end, rounds, hangs = time.time() + 24 * 60, 0, 0
+while time.time() < end and hangs < 2:
     rounds += 1
-    for name, exe, cwd in tests:
-        # A file, not a pipe: leftover processes would keep a pipe open.
-        with open("out.txt", "w") as out:
-            p = subprocess.Popen([exe], cwd=cwd, stdout=out, stderr=subprocess.STDOUT)
-            start = time.time()
-            try:
-                code = p.wait(timeout=75)
-            except subprocess.TimeoutExpired:
-                code = "HANG"
-        runs.setdefault(name, []).append(round(time.time() - start, 1))
-        if code == 0:
-            continue
-        print(f"##### {name}: {code} in round {rounds}", flush=True)
-        print(open("out.txt").read()[-5000:], flush=True)
-        if code == "HANG":
-            hangs += 1
-            show("ps", "-A", "-o", "pid,ppid,stat,etime,comm")
-            show("sudo", "sample", str(p.pid), "2")
-            show("sudo", "lsof", "-n", "-P", "-d", "0-60", "-c", "sleep", "-c", "sh", "-c", "ps", "-p", str(p.pid))
-            p.kill()
-            p.wait()
+    # The first round uses the restored cache, as CI does.
+    if rounds > 1:
+        shutil.rmtree("target", ignore_errors=True)
+    hangs += run(f"round {rounds} clippy", "cargo clippy --workspace --all-targets -- -D warnings".split())
+    hangs += run(f"round {rounds} test", "cargo test --workspace --no-fail-fast".split())
 print(rounds, "rounds,", hangs, "hangs")
-for name, times in runs.items():
-    print(f"{name}: {len(times)} runs, longest {max(times)} s")
