@@ -12,7 +12,7 @@ exec = []
 net = ["dep:hickory-resolver", "dep:reqwest", "dep:rustls", "dep:rustls-pki-types", "dep:tokio-rustls", "dep:x509-parser"]
 http = ["dep:reqwest"]
 sql = ["dep:sqlx"]
-kubernetes = ["dep:kube", "dep:k8s-openapi", "dep:http"]
+kubernetes = ["dep:kube", "dep:k8s-openapi", "dep:http", "dep:tokio-util"]
 grpc = ["dep:tonic", "dep:tonic-health", "dep:prost", "dep:prost-reflect", "dep:http"]
 
 [dependencies]
@@ -35,6 +35,7 @@ tonic = { workspace = true, optional = true }
 tonic-health = { workspace = true, optional = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true, optional = true }
+tokio-util = { workspace = true, features = ["compat"], optional = true }
 x509-parser = { workspace = true, optional = true }
 
 [dev-dependencies]

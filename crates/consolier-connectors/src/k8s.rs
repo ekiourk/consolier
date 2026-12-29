@@ -8,6 +8,7 @@ use kube::core::GroupVersionKind;
 use kube::{Client, Config};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio_util::compat::FuturesAsyncReadCompatExt;
 
 pub struct KubernetesConnector;
 
@@ -149,7 +150,14 @@ async fn run(call: &KubernetesCall, ctx: &CallCtx) -> Result<Value, String> {
                 tail_lines: Some(500),
                 ..Default::default()
             };
-            let text = pods.logs(name, &lp).await.map_err(|e| e.to_string())?;
+            // Not `pods.logs`, which fails on bytes that are not UTF-8.
+            let stream = pods
+                .log_stream(name, &lp)
+                .await
+                .map_err(|e| e.to_string())?;
+            let text = read_all(Some(Box::pin(stream).compat()))
+                .await
+                .map_err(|e| e.to_string())?;
             for line in text.lines() {
                 ctx.emit_line(line);
             }
