@@ -51,7 +51,10 @@ tree, and row-aware `actions`.
 - `refresh`: `manual` or a duration (`5s`).
 - `sources`: each is a connector call with an optional `transform` and
   `timeout`. Without a `timeout` it is stopped after 30 seconds. The same goes
-  for `choices_from`.
+  for `choices_from`. Up to 8 sources are fetched at the same time, in no
+  fixed order, so a source must not rely on another having run first. `plugin`
+  sources are fetched one after another. Waiting for a turn does not count
+  towards a source's `timeout`.
 - `layout`: nested `{direction, size, children}` splits; leaves are widgets.
   `size` is `"60%"` or a cell count; unsized nodes share the remainder.
 - widget `from` bindings are `source-name [| jq]`; the jq half sees

@@ -134,7 +134,7 @@ async fn durations_too_long_for_the_clock_mean_no_limit() {
     assert_eq!(run.report.verdict, Verdict::Ok);
 }
 
-/// Answers after the number of seconds given as the command or URL.
+/// Answers after the number of seconds given as the command, URL or plugin op.
 struct AnswersAfter(&'static str);
 
 #[async_trait::async_trait]
@@ -143,8 +143,9 @@ impl Connector for AnswersAfter {
         self.0
     }
     async fn execute(&self, payload: Value, _: &CallCtx) -> Result<Value, ConnectorError> {
-        let seconds = payload["cmd"][0].as_str().or(payload["url"].as_str());
-        let seconds = seconds.unwrap().parse().unwrap();
+        let given = [&payload["cmd"][0], &payload["url"], &payload["op"]];
+        let seconds = given.into_iter().find_map(Value::as_str).unwrap();
+        let seconds = seconds.parse().unwrap();
         tokio::time::sleep(Duration::from_secs(seconds)).await;
         Ok(json!({"success": true, "stdout": "answer"}))
     }
@@ -159,6 +160,7 @@ fn deck_and_registry() -> (consolier_spec::Deck, Registry) {
     let mut registry = Registry::default();
     registry.register(Arc::new(AnswersAfter("exec")));
     registry.register(Arc::new(AnswersAfter("http")));
+    registry.register(Arc::new(AnswersAfter("plugin")));
     (deck, registry)
 }
 
@@ -187,13 +189,67 @@ async fn view_source_is_stopped_after_30_seconds() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn view_still_gets_the_sources_after_one_that_hangs() {
+async fn view_gets_the_other_sources_when_one_hangs() {
     let sources = json!({"a": {"exec": {"cmd": ["3600"]}}, "b": {"exec": {"cmd": ["1"]}}});
     let (values, elapsed) = view(sources).await;
     assert_eq!(
         (&values["b"]["stdout"], elapsed),
-        (&json!("answer"), Duration::from_secs(31))
+        (&json!("answer"), Duration::from_secs(30))
     );
+}
+
+/// This many `exec` sources that each answer after `seconds`.
+fn exec_sources(count: usize, seconds: &str) -> Value {
+    let source = json!({"exec": {"cmd": [seconds]}});
+    (0..count)
+        .map(|n| (format!("s{n}"), source.clone()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+fn answers(values: &Value) -> usize {
+    let values = values.as_object().unwrap().values();
+    values.filter(|v| v["stdout"] == "answer").count()
+}
+
+#[tokio::test(start_paused = true)]
+async fn time_limits_of_hanging_sources_do_not_add_up() {
+    let (_, elapsed) = view(exec_sources(3, "3600")).await;
+    assert_eq!(elapsed, Duration::from_secs(30));
+}
+
+#[tokio::test(start_paused = true)]
+async fn view_fetches_at_most_8_sources_at_a_time() {
+    // Eight answer at 1 s; the ninth starts then.
+    let (_, elapsed) = view(exec_sources(9, "1")).await;
+    assert_eq!(elapsed, Duration::from_secs(2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_for_a_turn_does_not_count_towards_the_time_limit() {
+    // The ninth starts at 20 s and answers at 40 s, past 30 s.
+    let (values, elapsed) = view(exec_sources(9, "20")).await;
+    assert_eq!((answers(&values), elapsed), (9, Duration::from_secs(40)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn plugin_sources_are_fetched_one_after_another() {
+    // Sent together, the second would wait inside the plugin and time out.
+    let source = json!({"plugin": {"plugin": "p", "connector": "c", "op": "20", "request": {}}});
+    let (values, elapsed) = view(json!({"a": source, "b": source})).await;
+    assert_eq!((answers(&values), elapsed), (2, Duration::from_secs(40)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn view_values_keep_the_order_of_the_sources() {
+    let (deck, registry) = deck_and_registry();
+    let view = serde_json::from_str(
+        r#"{"name": "v", "layout": {"widget": {"type": "text", "from": "slow"}},
+            "sources": {"slow": {"exec": {"cmd": ["3"]}}, "fast": {"exec": {"cmd": ["1"]}}}}"#,
+    );
+    let view = view.unwrap();
+    let values = snapshot_view(&registry, &deck, &view, &json!({}), &Default::default()).await;
+    assert_eq!(values.keys().collect::<Vec<_>>(), ["slow", "fast"]);
 }
 
 #[tokio::test(start_paused = true)]

@@ -10,6 +10,7 @@ license.workspace = true
 async-trait = { workspace = true }
 consolier-expr = { workspace = true }
 consolier-spec = { workspace = true }
+futures-util = { workspace = true }
 indexmap = { workspace = true }
 regex-lite = { workspace = true }
 serde = { workspace = true }

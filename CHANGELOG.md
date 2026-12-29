@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **View sources are fetched at the same time**, up to 8 at once, so a view is
+  ready much sooner and sources that hang no longer add up. `plugin` sources
+  are still fetched one after another. If a source relied on an earlier one
+  having run first, combine the two into one command.
+
 ## 1.0.0-rc.3 (2026-12-29)
 
 Changes since 1.0.0-rc.1. Version 1.0.0-rc.2 was never published.
