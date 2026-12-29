@@ -1,9 +1,14 @@
+use std::time::Duration;
+
 use consolier_spec::{Deck, View};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::connector::{CallCtx, Registry};
+
+/// The limit for a call that sets none.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Fetch every source of a view once. Failures land in the value
 /// (`{success: false, error}`), never abort the snapshot.
@@ -68,6 +73,13 @@ fn source_payload(call: &consolier_spec::Call) -> Option<(&'static str, Value)> 
     None
 }
 
+fn time_limit(call: &consolier_spec::Call) -> Duration {
+    let net = call.net.as_ref().and_then(|c| c.timeout);
+    let http = call.http.as_ref().and_then(|c| c.timeout);
+    let set = call.timeout.or(net).or(http);
+    set.map_or(DEFAULT_TIMEOUT, |t| t.0)
+}
+
 async fn run_source(
     registry: &Registry,
     deck: &Deck,
@@ -84,16 +96,22 @@ async fn run_source(
     if let Err(e) = render(&mut payload, ctx) {
         return json!({"success": false, "error": format!("template error: {e}")});
     }
+    let limit = time_limit(call);
     let call_ctx = CallCtx {
         cancel: CancellationToken::new(),
-        timeout: Some(std::time::Duration::from_secs(30)),
+        timeout: Some(limit),
         emit: None,
         connections: deck.meta.connections.clone(),
         redact: redact.clone(),
     };
-    let result = match connector.execute(payload, &call_ctx).await {
-        Ok(v) => v,
-        Err(e) => return json!({"success": false, "error": e.to_string()}),
+    // Most connectors do not look at the limit, so it is enforced here.
+    let work = connector.execute(payload, &call_ctx);
+    let result = match tokio::time::timeout(limit, work).await {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => return json!({"success": false, "error": e.to_string()}),
+        Err(_) => {
+            return json!({"success": false, "error": format!("timed out after {limit:?}")});
+        }
     };
     let ok = result
         .get("success")

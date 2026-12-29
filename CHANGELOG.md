@@ -13,6 +13,10 @@ Changes since 1.0.0-rc.1.
   attempt and item. A step with `timeout: 10s` over 20 items had 10 seconds for
   each and now has 10 seconds in total, so some decks need a longer `timeout`.
   A procedure's `timeout` now holds across all of this too.
+- **View sources and `choices_from` are stopped after 30 seconds.** This was the
+  intended limit, but only `http` and `net` calls kept to it, so a command that
+  hung kept a view or form waiting. If a source needs longer, set the new
+  `timeout` on it: `{timeout: 2m, exec: {…}}`.
 - **A timeout or cancel also stops what a command started.** A step can no
   longer leave a background process running that way. The exceptions are
   processes running as another user (`sudo`) and those whose parent has already

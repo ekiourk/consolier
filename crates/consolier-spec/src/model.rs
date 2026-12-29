@@ -444,6 +444,10 @@ pub struct Call {
     /// jq applied to the (successful) result.
     #[serde(default)]
     pub transform: Option<String>,
+    /// Limit for the call; 30s when neither this nor the `net` or `http`
+    /// call sets one.
+    #[serde(default)]
+    pub timeout: Option<HumanDuration>,
     #[serde(default)]
     pub exec: Option<ExecCall>,
     #[serde(default)]
