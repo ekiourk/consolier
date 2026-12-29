@@ -504,25 +504,14 @@ fn spec_easter_egg_via_konami() {
     let deck = consolier_spec::load_deck(&dir).unwrap();
 
     let (events_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    let mut app = App {
-        deck: std::sync::Arc::new(deck),
-        profile: std::sync::Arc::new(json!({})),
-        registry: consolier_core::Registry::default(),
-        redact: consolier_core::Redactor::new(vec![]),
-        screens: Vec::new(),
-        confirm: None,
-        palette: None,
-        konami: Default::default(),
-        logs: Default::default(),
-        logs_open: false,
-        logs_focused: false,
-        logs_scroll: None,
-        logs_min_level: tracing::Level::DEBUG,
+    let mut app = App::new(
+        deck,
+        json!({}),
+        consolier_core::Registry::default(),
+        consolier_core::Redactor::default(),
+        Default::default(),
         events_tx,
-        cancel_run: None,
-        quit: false,
-    };
-    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+    );
     for code in super::spec::KONAMI {
         app.on_key(KeyEvent::from(code));
     }
@@ -660,30 +649,19 @@ async fn paramless_procedure_skips_the_form() {
     use crate::app::{App, Screen};
     let deck = deck();
     let (events_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    let mut app = App {
-        deck: std::sync::Arc::new(deck),
-        profile: std::sync::Arc::new(json!({})),
-        registry: consolier_core::Registry::default(),
-        redact: consolier_core::Redactor::new(vec![]),
-        screens: Vec::new(),
-        confirm: None,
-        palette: None,
-        konami: Default::default(),
-        logs: Default::default(),
-        logs_open: false,
-        logs_focused: false,
-        logs_scroll: None,
-        logs_min_level: tracing::Level::DEBUG,
+    let mut app = App::new(
+        deck,
+        json!({}),
+        consolier_core::Registry::default(),
+        consolier_core::Redactor::default(),
+        Default::default(),
         events_tx,
-        cancel_run: None,
-        quit: false,
-    };
-    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+    );
 
     // No params -> straight to the run screen, no empty form in between.
     app.open_form("journal-errors", &Default::default());
     assert!(
-        matches!(app.screens.last(), Some(Screen::Run(_))),
+        matches!(app.screens.last(), Some(Screen::Run(..))),
         "expected Run screen"
     );
 
@@ -738,25 +716,16 @@ fn log_drawer_overlay() {
             message: message.into(),
         });
     }
-    let mut app = App {
-        deck: std::sync::Arc::new(deck),
-        profile: std::sync::Arc::new(json!({})),
-        registry: consolier_core::Registry::default(),
-        redact: consolier_core::Redactor::new(vec![]),
-        screens: Vec::new(),
-        confirm: None,
-        palette: None,
-        konami: Default::default(),
+    let mut app = App::new(
+        deck,
+        json!({}),
+        consolier_core::Registry::default(),
+        consolier_core::Redactor::default(),
         logs,
-        logs_open: true,
-        logs_focused: true,
-        logs_scroll: None,
-        logs_min_level: tracing::Level::DEBUG,
         events_tx,
-        cancel_run: None,
-        quit: false,
-    };
-    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+    );
+    app.logs_open = true;
+    app.logs_focused = true;
     insta::assert_snapshot!(
         "log_drawer_80x24",
         render(80, 24, |f| super::render(&mut app, f))
@@ -798,7 +767,7 @@ fn log_drawer_overlay() {
 
 #[test]
 fn drawer_focus_state_machine_via_keys() {
-    use crate::app::{App, Screen};
+    use crate::app::App;
     use consolier_core::obs::{LogBuffer, LogLine};
     use ratatui::crossterm::event::{KeyCode, KeyEvent};
     let deck = deck();
@@ -812,25 +781,14 @@ fn drawer_focus_state_machine_via_keys() {
             message: format!("event {i}"),
         });
     }
-    let mut app = App {
-        deck: std::sync::Arc::new(deck),
-        profile: std::sync::Arc::new(json!({})),
-        registry: consolier_core::Registry::default(),
-        redact: consolier_core::Redactor::new(vec![]),
-        screens: Vec::new(),
-        confirm: None,
-        palette: None,
-        konami: Default::default(),
+    let mut app = App::new(
+        deck,
+        json!({}),
+        consolier_core::Registry::default(),
+        consolier_core::Redactor::default(),
         logs,
-        logs_open: false,
-        logs_focused: false,
-        logs_scroll: None,
-        logs_min_level: tracing::Level::DEBUG,
         events_tx,
-        cancel_run: None,
-        quit: false,
-    };
-    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+    );
     let key = |app: &mut App, code: KeyCode| app.on_key(KeyEvent::from(code));
 
     // Hidden -> F12 opens AND focuses.
@@ -887,25 +845,14 @@ fn question_mark_opens_help_except_while_typing() {
     use ratatui::crossterm::event::{KeyCode, KeyEvent};
     let deck = deck();
     let (events_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    let mut app = App {
-        deck: std::sync::Arc::new(deck),
-        profile: std::sync::Arc::new(json!({})),
-        registry: consolier_core::Registry::default(),
-        redact: consolier_core::Redactor::new(vec![]),
-        screens: Vec::new(),
-        confirm: None,
-        palette: None,
-        konami: Default::default(),
-        logs: Default::default(),
-        logs_open: false,
-        logs_focused: false,
-        logs_scroll: None,
-        logs_min_level: tracing::Level::DEBUG,
+    let mut app = App::new(
+        deck,
+        json!({}),
+        consolier_core::Registry::default(),
+        consolier_core::Redactor::default(),
+        Default::default(),
         events_tx,
-        cancel_run: None,
-        quit: false,
-    };
-    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+    );
 
     // On home, `?` opens the manual; `?` again closes it.
     app.on_key(KeyEvent::from(KeyCode::Char('?')));
@@ -930,28 +877,17 @@ fn question_mark_opens_help_except_while_typing() {
 
 #[test]
 fn palette_and_confirm_overlays() {
-    use crate::app::{App, Confirm, Palette, Screen};
+    use crate::app::{App, Confirm, Palette};
     let deck = deck();
     let (events_tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    let mut app = App {
-        deck: std::sync::Arc::new(deck),
-        profile: std::sync::Arc::new(json!({})),
-        registry: consolier_core::Registry::default(),
-        redact: consolier_core::Redactor::new(vec![]),
-        screens: Vec::new(),
-        confirm: None,
-        palette: None,
-        konami: Default::default(),
-        logs: Default::default(),
-        logs_open: false,
-        logs_focused: false,
-        logs_scroll: None,
-        logs_min_level: tracing::Level::DEBUG,
+    let mut app = App::new(
+        deck,
+        json!({}),
+        consolier_core::Registry::default(),
+        consolier_core::Redactor::default(),
+        Default::default(),
         events_tx,
-        cancel_run: None,
-        quit: false,
-    };
-    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+    );
 
     app.palette = Some(Palette {
         input: "res".into(),

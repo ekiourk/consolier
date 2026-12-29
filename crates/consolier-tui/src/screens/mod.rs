@@ -21,8 +21,8 @@ pub fn render(app: &mut App, frame: &mut Frame) {
         Some(Screen::Home(s)) => s.render(frame),
         Some(Screen::View(s)) => s.render(frame),
         Some(Screen::Form(s)) => s.render(frame),
-        Some(Screen::Run(s)) => s.render(frame),
-        Some(Screen::SectionRun(s)) => s.render(frame),
+        Some(Screen::Run(s, _)) => s.render(frame),
+        Some(Screen::SectionRun(s, _)) => s.render(frame),
         Some(Screen::Spec(s)) => s.render(frame),
         Some(Screen::Help(s)) => s.render(frame),
         None => {}

@@ -609,6 +609,7 @@ name = "consolier-tui"
 version = "1.0.0-rc.1"
 dependencies = [
  "anyhow",
+ "async-trait",
  "consolier-core",
  "consolier-expr",
  "consolier-spec",

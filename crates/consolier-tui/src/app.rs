@@ -9,7 +9,7 @@ use consolier_spec::{Deck, Procedure, Refresh, View};
 use indexmap::IndexMap;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use serde_json::Value;
-use tokio_util::sync::CancellationToken;
+use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::screens::form::FormScreen;
 use crate::screens::help::HelpScreen;
@@ -25,10 +25,10 @@ pub enum AppEvent {
         view: String,
         data: IndexMap<String, Value>,
     },
-    Run(RunEvent),
-    RunDone(Box<Report>),
-    Section(SectionEvent),
-    SectionDone(Box<SectionReport>),
+    Run(RunId, RunEvent),
+    RunDone(RunId, Box<Report>),
+    Section(RunId, SectionEvent),
+    SectionDone(RunId, Box<SectionReport>),
     Choices {
         procedure: String,
         param: String,
@@ -36,12 +36,22 @@ pub enum AppEvent {
     },
 }
 
+/// Tells apart the runs started in this session.
+pub type RunId = u64;
+
+/// Ties a run to its screen: closing the screen drops this, which cancels
+/// the run.
+pub struct ActiveRun {
+    id: RunId,
+    _cancel_on_drop: DropGuard,
+}
+
 pub enum Screen {
     Home(HomeScreen),
     View(Box<ViewScreen>),
     Form(FormScreen),
-    Run(RunScreen),
-    SectionRun(SectionRunScreen),
+    Run(RunScreen, ActiveRun),
+    SectionRun(SectionRunScreen, ActiveRun),
     Spec(SpecScreen),
     Help(HelpScreen),
 }
@@ -127,11 +137,42 @@ pub struct App {
     /// Minimum level the drawer shows (DEBUG = everything in the buffer).
     pub logs_min_level: tracing::Level,
     pub events_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
-    pub cancel_run: Option<CancellationToken>,
+    /// The id of the run started last.
+    pub last_run: RunId,
     pub quit: bool,
 }
 
 impl App {
+    /// The app on its home screen.
+    pub fn new(
+        deck: Deck,
+        profile: Value,
+        registry: Registry,
+        redact: Redactor,
+        logs: Arc<LogBuffer>,
+        events_tx: tokio::sync::mpsc::UnboundedSender<AppEvent>,
+    ) -> Self {
+        let home = Screen::Home(HomeScreen::new(&deck));
+        App {
+            deck: Arc::new(deck),
+            profile: Arc::new(profile),
+            registry,
+            redact,
+            screens: vec![home],
+            confirm: None,
+            palette: None,
+            konami: KonamiDetector::default(),
+            logs,
+            logs_open: false,
+            logs_focused: false,
+            logs_scroll: None,
+            logs_min_level: tracing::Level::DEBUG,
+            events_tx,
+            last_run: 0,
+            quit: false,
+        }
+    }
+
     pub fn find_view(&self, name: &str) -> Option<&View> {
         self.deck
             .sections
@@ -213,19 +254,17 @@ impl App {
             return;
         }
         let p = p.clone();
-        let cancel = CancellationToken::new();
-        self.cancel_run = Some(cancel.clone());
-        self.screens.push(Screen::Run(RunScreen::new(
-            &p,
-            params.clone(),
-            &self.redact.clone().with_secret_params(&p, &params),
-        )));
+        let (run, cancel) = self.new_run();
+        let id = run.id;
+        let redact = self.redact.clone().with_secret_params(&p, &params);
+        let screen = RunScreen::new(&p, params.clone(), &redact);
+        self.screens.push(Screen::Run(screen, run));
 
         let (run_tx, mut run_rx) = tokio::sync::mpsc::unbounded_channel();
         let app_tx = self.events_tx.clone();
         tokio::spawn(async move {
             while let Some(ev) = run_rx.recv().await {
-                let _ = app_tx.send(AppEvent::Run(ev));
+                let _ = app_tx.send(AppEvent::Run(id, ev));
             }
         });
 
@@ -248,8 +287,33 @@ impl App {
                 },
             )
             .await;
-            let _ = app_tx.send(AppEvent::RunDone(Box::new(report)));
+            let _ = app_tx.send(AppEvent::RunDone(id, Box::new(report)));
         });
+    }
+
+    fn new_run(&mut self) -> (ActiveRun, CancellationToken) {
+        self.last_run += 1;
+        let cancel = CancellationToken::new();
+        let run = ActiveRun {
+            id: self.last_run,
+            _cancel_on_drop: cancel.clone().drop_guard(),
+        };
+        (run, cancel)
+    }
+
+    /// The screen of this run, wherever it is in the stack; `None` once closed.
+    fn run_screen(&mut self, id: RunId) -> Option<&mut RunScreen> {
+        self.screens.iter_mut().find_map(|s| match s {
+            Screen::Run(screen, run) if run.id == id => Some(screen),
+            _ => None,
+        })
+    }
+
+    fn section_run_screen(&mut self, id: RunId) -> Option<&mut SectionRunScreen> {
+        self.screens.iter_mut().find_map(|s| match s {
+            Screen::SectionRun(screen, run) if run.id == id => Some(screen),
+            _ => None,
+        })
     }
 
     pub fn request_run_section(&mut self, section: String) {
@@ -263,18 +327,16 @@ impl App {
         if procedures.is_empty() {
             return;
         }
-        let cancel = CancellationToken::new();
-        self.cancel_run = Some(cancel.clone());
-        self.screens.push(Screen::SectionRun(SectionRunScreen::new(
-            section.clone(),
-            procedures,
-        )));
+        let (run, cancel) = self.new_run();
+        let id = run.id;
+        let screen = SectionRunScreen::new(section.clone(), procedures);
+        self.screens.push(Screen::SectionRun(screen, run));
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let app_tx = self.events_tx.clone();
         tokio::spawn(async move {
             while let Some(ev) = rx.recv().await {
-                let _ = app_tx.send(AppEvent::Section(ev));
+                let _ = app_tx.send(AppEvent::Section(id, ev));
             }
         });
 
@@ -297,7 +359,7 @@ impl App {
                 },
             )
             .await;
-            let _ = app_tx.send(AppEvent::SectionDone(Box::new(report)));
+            let _ = app_tx.send(AppEvent::SectionDone(id, Box::new(report)));
         });
     }
 
@@ -332,27 +394,24 @@ impl App {
                     }
                 }
             }
-            AppEvent::Run(ev) => {
-                if let Some(Screen::Run(rs)) = self.screens.last_mut() {
-                    rs.on_run_event(ev);
+            AppEvent::Run(id, ev) => {
+                if let Some(screen) = self.run_screen(id) {
+                    screen.on_run_event(ev);
                 }
             }
-            AppEvent::RunDone(report) => {
-                self.cancel_run = None;
-                let _ = consolier_core::save_history(&report);
-                if let Some(Screen::Run(rs)) = self.screens.last_mut() {
-                    rs.on_done(*report);
+            AppEvent::RunDone(id, report) => {
+                if let Some(screen) = self.run_screen(id) {
+                    screen.on_done(*report);
                 }
             }
-            AppEvent::Section(ev) => {
-                if let Some(Screen::SectionRun(s)) = self.screens.last_mut() {
-                    s.on_event(ev);
+            AppEvent::Section(id, ev) => {
+                if let Some(screen) = self.section_run_screen(id) {
+                    screen.on_event(ev);
                 }
             }
-            AppEvent::SectionDone(report) => {
-                self.cancel_run = None;
-                if let Some(Screen::SectionRun(s)) = self.screens.last_mut() {
-                    s.on_done(*report);
+            AppEvent::SectionDone(id, report) => {
+                if let Some(screen) = self.section_run_screen(id) {
+                    screen.on_done(*report);
                 }
             }
             AppEvent::Choices {
@@ -447,9 +506,6 @@ impl App {
         }
         // Global: ctrl-c quits, confirm modal eats keys first.
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-            if let Some(cancel) = &self.cancel_run {
-                cancel.cancel();
-            }
             self.quit = true;
             return;
         }
@@ -507,8 +563,8 @@ impl App {
             Some(Screen::Home(s)) => s.on_key(key),
             Some(Screen::View(s)) => s.on_key(key),
             Some(Screen::Form(s)) => s.on_key(key),
-            Some(Screen::Run(s)) => s.on_key(key),
-            Some(Screen::SectionRun(s)) => s.on_key(key),
+            Some(Screen::Run(s, _)) => s.on_key(key),
+            Some(Screen::SectionRun(s, _)) => s.on_key(key),
             Some(Screen::Spec(s)) => s.on_key(key),
             Some(Screen::Help(s)) => s.on_key(key),
             None => Nav::Quit,
@@ -522,24 +578,10 @@ impl App {
             Nav::Quit => self.quit = true,
             Nav::Back => {
                 tracing::debug!(target: "ui", depth = self.screens.len(), "back");
-                let mut pop_form_too = false;
-                match self.screens.last() {
-                    Some(Screen::Run(rs)) => {
-                        if let Some(cancel) = &self.cancel_run {
-                            cancel.cancel();
-                            self.cancel_run = None;
-                        }
-                        // A finished run returns past its form, not into it.
-                        pop_form_too = rs.finished();
-                    }
-                    Some(Screen::SectionRun(_)) => {
-                        if let Some(cancel) = &self.cancel_run {
-                            cancel.cancel();
-                            self.cancel_run = None;
-                        }
-                    }
-                    _ => {}
-                }
+                // A finished run returns past its form, not into it.
+                let pop_form_too =
+                    matches!(self.screens.last(), Some(Screen::Run(rs, _)) if rs.finished());
+                // Closing a run's screen also cancels the run.
                 self.screens.pop();
                 if pop_form_too && matches!(self.screens.last(), Some(Screen::Form(_))) {
                     self.screens.pop();
@@ -608,25 +650,7 @@ pub async fn run_tui(
     if let Some(theme) = &deck.meta.theme {
         crate::theme::set_theme(&theme.palette);
     }
-    let mut app = App {
-        deck: Arc::new(deck),
-        profile: Arc::new(profile),
-        registry,
-        redact,
-        screens: Vec::new(),
-        confirm: None,
-        palette: None,
-        konami: KonamiDetector::default(),
-        logs,
-        logs_open: false,
-        logs_focused: false,
-        logs_scroll: None,
-        logs_min_level: tracing::Level::DEBUG,
-        events_tx,
-        cancel_run: None,
-        quit: false,
-    };
-    app.screens.push(Screen::Home(HomeScreen::new(&app.deck)));
+    let mut app = App::new(deck, profile, registry, redact, logs, events_tx);
 
     // Input runs on a plain thread; keys arrive as messages.
     let (input_tx, mut input_rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
@@ -658,7 +682,12 @@ pub async fn run_tui(
                 Some(_) => {}
                 None => break Ok(()),
             },
-            ev = events_rx.recv() => if let Some(ev) = ev { app.on_event(ev) },
+            ev = events_rx.recv() => if let Some(ev) = ev {
+                if let AppEvent::RunDone(_, report) = &ev {
+                    let _ = consolier_core::save_history(report);
+                }
+                app.on_event(ev);
+            },
             _ = tick.tick() => app.on_tick(),
         }
         if app.quit {
@@ -668,4 +697,156 @@ pub async fn run_tui(
     ratatui::restore();
     let _ = started;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use consolier_core::{CallCtx, Connector, ConnectorError};
+    use serde_json::json;
+
+    use super::*;
+
+    /// Every call runs until it is cancelled or the test lets it finish.
+    struct Blocked(Arc<tokio::sync::Notify>);
+
+    #[async_trait::async_trait]
+    impl Connector for Blocked {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _: Value, ctx: &CallCtx) -> Result<Value, ConnectorError> {
+            tokio::select! {
+                _ = ctx.cancel.cancelled() => Err(ConnectorError::Cancelled),
+                _ = self.0.notified() => Ok(json!({"success": true})),
+            }
+        }
+    }
+
+    struct Tui {
+        app: App,
+        events: tokio::sync::mpsc::UnboundedReceiver<AppEvent>,
+        finish_call: Arc<tokio::sync::Notify>,
+    }
+
+    /// A deck with the section `S` and its procedures `first` and `second`.
+    fn tui() -> Tui {
+        let section = json!({"section": "S", "procedures": [
+            {"name": "first", "steps": [{"exec": {"cmd": ["a"]}}]},
+            {"name": "second", "steps": [{"exec": {"cmd": ["b"]}}]},
+        ]});
+        let deck = Deck {
+            root: "/dev/null".into(),
+            meta: serde_json::from_value(json!({"name": "t"})).unwrap(),
+            sections: vec![consolier_spec::LoadedSection {
+                file: "s.yaml".into(),
+                section: serde_json::from_value(section).unwrap(),
+            }],
+        };
+        let finish_call = Arc::new(tokio::sync::Notify::new());
+        let mut registry = Registry::default();
+        registry.register(Arc::new(Blocked(finish_call.clone())));
+        let (tx, events) = tokio::sync::mpsc::unbounded_channel();
+        let app = App::new(
+            deck,
+            json!({}),
+            registry,
+            Redactor::default(),
+            Default::default(),
+            tx,
+        );
+        Tui {
+            app,
+            events,
+            finish_call,
+        }
+    }
+
+    impl Tui {
+        fn run(&mut self, procedure: &str) {
+            self.app.open_form(procedure, &Default::default());
+        }
+
+        fn press(&mut self, code: KeyCode) {
+            self.app.on_key(KeyEvent::from(code));
+        }
+
+        /// Deliver events up to and including the end of the next run.
+        async fn next_run_ends(&mut self) {
+            let deliver = async {
+                loop {
+                    let ev = self.events.recv().await.unwrap();
+                    let ended =
+                        matches!(ev, AppEvent::RunDone { .. } | AppEvent::SectionDone { .. });
+                    self.app.on_event(ev);
+                    if ended {
+                        return;
+                    }
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(5), deliver)
+                .await
+                .expect("no run ended");
+        }
+
+        fn top_run_finished(&self) -> bool {
+            match self.app.screens.last() {
+                Some(Screen::Run(screen, _)) => screen.finished(),
+                _ => panic!("the top screen is not a run"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_run_does_not_finish_the_next_one() {
+        let mut tui = tui();
+        tui.run("first");
+        tui.press(KeyCode::Esc);
+        tui.run("second");
+        tui.next_run_ends().await;
+        assert!(!tui.top_run_finished());
+    }
+
+    #[tokio::test]
+    async fn a_run_started_after_a_cancelled_one_can_be_cancelled() {
+        let mut tui = tui();
+        tui.run("first");
+        tui.press(KeyCode::Esc);
+        tui.run("second");
+        tui.next_run_ends().await;
+        tui.press(KeyCode::Esc);
+        tui.next_run_ends().await;
+    }
+
+    #[tokio::test]
+    async fn a_section_run_started_after_a_cancelled_one_can_be_cancelled() {
+        let mut tui = tui();
+        tui.app.request_run_section("S".into());
+        tui.press(KeyCode::Esc);
+        tui.app.request_run_section("S".into());
+        tui.next_run_ends().await;
+        tui.press(KeyCode::Esc);
+        tui.next_run_ends().await;
+    }
+
+    #[tokio::test]
+    async fn a_run_opened_on_top_of_another_leaves_both_cancellable() {
+        let mut tui = tui();
+        tui.run("first");
+        tui.run("second");
+        tui.press(KeyCode::Esc);
+        tui.next_run_ends().await;
+        tui.press(KeyCode::Esc);
+        tui.next_run_ends().await;
+    }
+
+    #[tokio::test]
+    async fn a_run_that_ends_while_help_is_open_shows_its_result() {
+        let mut tui = tui();
+        tui.run("first");
+        tui.press(KeyCode::Char('?'));
+        tui.finish_call.notify_one();
+        tui.next_run_ends().await;
+        tui.press(KeyCode::Char('?'));
+        assert!(tui.top_run_finished());
+    }
 }
