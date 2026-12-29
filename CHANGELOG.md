@@ -1,0 +1,93 @@
+# Changelog
+
+## Unreleased
+
+Changes since 1.0.0-rc.1.
+
+### Before you upgrade
+
+**Everyone**
+
+- **A step's `timeout` now covers the whole step:** all attempts, the waits
+  between them, and all `for_each` items together. It used to restart for each
+  attempt and item. A step with `timeout: 10s` over 20 items had 10 seconds for
+  each and now has 10 seconds in total, so some decks need a longer `timeout`.
+  A procedure's `timeout` now holds across all of this too.
+- **A timeout or cancel also stops what a command started.** A step can no
+  longer leave a background process running that way. The exceptions are
+  processes running as another user (`sudo`) and those whose parent has already
+  exited.
+- **Kubernetes `exec` fails when the connection is lost** before the command
+  finishes. It used to be reported as a success.
+- **`secret` defaults must be quoted strings.** Unquoted numbers and booleans
+  fail validation: write `default: "1234"`.
+- **Durations cannot have a space inside a number.** `1 0s` used to be read as
+  10 seconds and now fails validation.
+- **Building from source needs Rust 1.88.** That was already the case, but the
+  project said 1.85.
+
+**If you use plugins**
+
+- **`plugin approve` now asks before it approves.** Scripts need `--yes`.
+- **Plugins must start within 10 seconds**, including the answer to `describe`.
+  Do slow setup on the first `execute` instead.
+
+**If you run a plugin registry**
+
+- **Sign each `manifest.json`**, and sign it again whenever it changes. Until
+  you do, `plugin install` and `plugin update` fail for everyone who uses a
+  key. See [the registry section of PLUGINS.md](docs/PLUGINS.md#the-registry).
+
+### Security
+
+- Secrets could appear in assert messages, `choices_from` errors, plugin logs
+  and the parameters shown on the run screen. They are now masked there.
+- Secrets that span several lines, contain characters that JSON escapes, or
+  consist only of digits are now masked too.
+- A rejected `secret` value is no longer repeated in the error message.
+- `plugin approve` used to approve without asking. It also shows control
+  characters escaped now, so a plugin cannot hide what it asks for.
+- A plugin's name and version are now covered by a signature. A registry could
+  pass off an old or different signed plugin as a new version.
+- The installer stops when the checksum is missing, or when `minisign` is
+  installed and the signature is missing. It used to carry on in both cases.
+  Without `minisign` it now warns that the signature was not checked.
+- Dependencies are updated to versions without known vulnerabilities, with two
+  exceptions explained in `deny.toml`.
+
+### Fixed
+
+**Commands and plugins**
+
+- Output that is not valid UTF-8 no longer cuts off the rest, hangs the run or
+  fails the call. Such bytes show as `�`. This applies to `exec`, plugins, and
+  Kubernetes `exec` and `logs`.
+- `exec` no longer hangs when given a large `stdin`.
+- A plugin that crashes during a call fails the step at once instead of hanging
+  the run. The next call starts it again.
+- Kubernetes `exec` no longer hangs when a command writes a lot to stderr, and
+  says why a command failed.
+- `ca_bundle` and `descriptor_set` accept an absolute path from `${env:…}`,
+  `${file:…}` or `${cmd:…}`.
+- Masking a secret can no longer change the outcome of an assert, or be
+  submitted by a form in place of the real value.
+
+**Terminal UI**
+
+- A cancelled run no longer marks the next one as finished or makes it
+  impossible to cancel.
+- With two runs open, both can be cancelled.
+- A run that ends while Help is open shows its result.
+- Searching the palette no longer crashes on names with letters such as `ö`.
+
+**Reports**
+
+- `run --md` no longer crashes when it shortens output that contains multi-byte
+  characters.
+- JUnit files stay valid when a message contains control characters, such as
+  terminal colour codes.
+- Messages with several lines stay inside their Markdown table row.
+
+**Installer**
+
+- Works on systems that have `shasum` but not `sha256sum`.

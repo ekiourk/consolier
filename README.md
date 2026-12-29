@@ -26,5 +26,6 @@ Documentation lives in [`docs/`](docs/) as plain Markdown, written once and
 rendered three ways: as [a web book](https://ekiourk.github.io/consolier/),
 inside the app (press `?`), and as the generated man page. Start with
 [Quickstart](docs/QUICKSTART.md) and [Philosophy](docs/PHILOSOPHY.md).
+[CHANGELOG.md](CHANGELOG.md) lists what changed and what to do when upgrading.
 The shipped [`decks/linux-host`](decks/linux-host) deck operates a plain Linux
 machine and doubles as the spec's conformance suite.
