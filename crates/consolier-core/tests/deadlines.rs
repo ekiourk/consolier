@@ -1,4 +1,5 @@
 //! A `timeout` limits everything a step or procedure does, not each call.
+//! View sources and `choices_from` have a limit even when none is set.
 //! The clock is simulated, so elapsed times are exact and nothing waits.
 
 use std::sync::Arc;
@@ -6,7 +7,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use consolier_core::{
-    CallCtx, Connector, ConnectorError, Registry, Report, RunOptions, Verdict, run_procedure,
+    CallCtx, Connector, ConnectorError, Registry, Report, RunOptions, Verdict, fetch_choices,
+    run_procedure, snapshot_view,
 };
 use serde_json::{Value, json};
 
@@ -130,4 +132,95 @@ async fn durations_too_long_for_the_clock_mean_no_limit() {
     let forever = "500000000000y";
     let run = run(Some(forever), json!([{"timeout": forever}])).await;
     assert_eq!(run.report.verdict, Verdict::Ok);
+}
+
+/// Answers after the number of seconds given as the command or URL.
+struct AnswersAfter(&'static str);
+
+#[async_trait::async_trait]
+impl Connector for AnswersAfter {
+    fn kind(&self) -> &'static str {
+        self.0
+    }
+    async fn execute(&self, payload: Value, _: &CallCtx) -> Result<Value, ConnectorError> {
+        let seconds = payload["cmd"][0].as_str().or(payload["url"].as_str());
+        let seconds = seconds.unwrap().parse().unwrap();
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
+        Ok(json!({"success": true, "stdout": "answer"}))
+    }
+}
+
+fn deck_and_registry() -> (consolier_spec::Deck, Registry) {
+    let deck = consolier_spec::Deck {
+        root: "/dev/null".into(),
+        meta: serde_json::from_value(json!({"name": "t"})).unwrap(),
+        sections: vec![],
+    };
+    let mut registry = Registry::default();
+    registry.register(Arc::new(AnswersAfter("exec")));
+    registry.register(Arc::new(AnswersAfter("http")));
+    (deck, registry)
+}
+
+/// Fetch a view with these sources; returns their values and the time taken.
+async fn view(sources: Value) -> (Value, Duration) {
+    let (deck, registry) = deck_and_registry();
+    let view = json!({"name": "v", "sources": sources,
+                      "layout": {"widget": {"type": "text", "from": "a"}}});
+    let view = serde_json::from_value(view).unwrap();
+    let started = tokio::time::Instant::now();
+    let values = snapshot_view(&registry, &deck, &view, &json!({}), &Default::default()).await;
+    (json!(values), started.elapsed())
+}
+
+fn timed_out_after(limit: &str) -> Value {
+    json!({"success": false, "error": format!("timed out after {limit}")})
+}
+
+#[tokio::test(start_paused = true)]
+async fn view_source_is_stopped_after_30_seconds() {
+    let (values, elapsed) = view(json!({"a": {"exec": {"cmd": ["3600"]}}})).await;
+    assert_eq!(
+        (&values["a"], elapsed),
+        (&timed_out_after("30s"), Duration::from_secs(30))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn view_still_gets_the_sources_after_one_that_hangs() {
+    let sources = json!({"a": {"exec": {"cmd": ["3600"]}}, "b": {"exec": {"cmd": ["1"]}}});
+    let (values, elapsed) = view(sources).await;
+    assert_eq!(
+        (&values["b"]["stdout"], elapsed),
+        (&json!("answer"), Duration::from_secs(31))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn view_source_may_set_a_longer_timeout() {
+    let sources = json!({"a": {"timeout": "60s", "exec": {"cmd": ["45"]}}});
+    let (values, _) = view(sources).await;
+    assert_eq!(values["a"]["stdout"], "answer");
+}
+
+#[tokio::test(start_paused = true)]
+async fn view_source_may_set_a_shorter_timeout() {
+    let sources = json!({"a": {"timeout": "2s", "exec": {"cmd": ["3600"]}}});
+    let (values, _) = view(sources).await;
+    assert_eq!(values["a"], timed_out_after("2s"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn http_source_may_take_as_long_as_its_own_timeout() {
+    let sources = json!({"a": {"http": {"url": "45", "timeout": "60s"}}});
+    let (values, _) = view(sources).await;
+    assert_eq!(values["a"]["stdout"], "answer");
+}
+
+#[tokio::test(start_paused = true)]
+async fn choices_are_stopped_after_30_seconds() {
+    let (deck, registry) = deck_and_registry();
+    let call = serde_json::from_value(json!({"exec": {"cmd": ["3600"]}})).unwrap();
+    let choices = fetch_choices(&registry, &deck, &call, &json!({}), &Default::default()).await;
+    assert_eq!(choices, Err("timed out after 30s".into()));
 }

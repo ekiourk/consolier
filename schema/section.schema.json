@@ -160,6 +160,18 @@
           ],
           "default": null
         },
+        "timeout": {
+          "description": "Limit for the call; 30s when neither this nor the `net` or `http`\ncall sets one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Duration"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "transform": {
           "description": "jq applied to the (successful) result.",
           "type": [
