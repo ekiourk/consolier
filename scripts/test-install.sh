@@ -25,7 +25,9 @@ setup() {
   case "$1" in -o) out=$2; shift ;; https://*) url=$1 ;; esac
   shift
 done
-cp "$RELEASE/${url##*/}" "${out:-/dev/stdout}" 2>/dev/null || { echo "curl: 404 $url" >&2; exit 22; }'
+file="$RELEASE/${url##*/}"
+[ -f "$file" ] || { echo "curl: 404 $url" >&2; exit 22; }
+if [ -n "${out:-}" ]; then cp "$file" "$out"; else cat "$file"; fi'
   with_hash_tool sha256sum
 
   printf '#!/bin/sh\necho "consolier 9.9.9"\n' > "$DIR/$NAME"
