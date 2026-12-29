@@ -72,6 +72,7 @@ pub enum PaletteItem {
         name: String,
         section: String,
         destructive: bool,
+        headless_only: bool,
     },
 }
 
@@ -92,9 +93,20 @@ impl Palette {
                     name: p.name.clone(),
                     section: section.clone(),
                     destructive: p.destructive,
+                    headless_only: p.headless_only,
                 });
             }
         }
+        // Last, so they do not push out what the menu offers.
+        out.sort_by_key(|i| {
+            matches!(
+                i,
+                PaletteItem::Procedure {
+                    headless_only: true,
+                    ..
+                }
+            )
+        });
         if needle.is_empty() {
             return out;
         }
@@ -517,7 +529,10 @@ impl App {
                     palette.input.pop();
                     palette.selected = 0;
                 }
-                KeyCode::Down => palette.selected += 1,
+                KeyCode::Down => {
+                    let last = palette.matches(&self.deck).len().saturating_sub(1);
+                    palette.selected = (palette.selected + 1).min(last);
+                }
                 KeyCode::Up => palette.selected = palette.selected.saturating_sub(1),
                 KeyCode::Enter => {
                     let items = palette.matches(&self.deck);

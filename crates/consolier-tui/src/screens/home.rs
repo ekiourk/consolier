@@ -12,6 +12,8 @@ use crate::theme;
 enum Entry {
     Section {
         name: String,
+        /// How many `headless_only` procedures are left out of the menu.
+        hidden: usize,
     },
     View {
         name: String,
@@ -29,7 +31,7 @@ enum Entry {
 impl Entry {
     fn section(&self) -> &str {
         match self {
-            Entry::Section { name } => name,
+            Entry::Section { name, .. } => name,
             Entry::View { section, .. } | Entry::Procedure { section, .. } => section,
         }
     }
@@ -48,6 +50,7 @@ impl HomeScreen {
             let s = &ls.section;
             entries.push(Entry::Section {
                 name: s.section.clone(),
+                hidden: s.procedures.iter().filter(|p| p.headless_only).count(),
             });
             for v in &s.views {
                 entries.push(Entry::View {
@@ -56,7 +59,7 @@ impl HomeScreen {
                     section: s.section.clone(),
                 });
             }
-            for p in &s.procedures {
+            for p in s.procedures.iter().filter(|p| !p.headless_only) {
                 entries.push(Entry::Procedure {
                     name: p.name.clone(),
                     doc: p.doc.clone(),
@@ -66,11 +69,11 @@ impl HomeScreen {
             }
         }
         let mut state = ListState::default();
-        state.select(
-            entries
-                .iter()
-                .position(|e| !matches!(e, Entry::Section { .. })),
-        );
+        // Without views or procedures in the menu, a heading is all there is.
+        let first = entries
+            .iter()
+            .position(|e| !matches!(e, Entry::Section { .. }));
+        state.select(first.or((!entries.is_empty()).then_some(0)));
         HomeScreen {
             deck_name: deck.meta.name.clone(),
             entries,
@@ -129,7 +132,7 @@ impl HomeScreen {
             .entries
             .iter()
             .map(|e| match e {
-                Entry::Section { name } => {
+                Entry::Section { name, .. } => {
                     ListItem::new(Line::styled(name.clone(), theme::title_style()))
                 }
                 Entry::View { name, .. } => ListItem::new(format!("  ◨ {name}")),
@@ -160,6 +163,16 @@ impl HomeScreen {
                 if *destructive { "  (destructive)" } else { "" },
                 doc.as_deref().unwrap_or("")
             ),
+            Some(Entry::Section { name, hidden }) if *hidden > 0 => {
+                let (count, them) = match hidden {
+                    1 => ("1 procedure is".to_string(), "it"),
+                    n => (format!("{n} procedures are"), "them"),
+                };
+                format!(
+                    "section: {name}\n\n{count} not in this menu (headless_only). \
+                     / finds {them}, and a runs {them} with the section."
+                )
+            }
             _ => String::new(),
         };
         frame.render_widget(

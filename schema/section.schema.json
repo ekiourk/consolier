@@ -652,6 +652,11 @@
           ],
           "default": null
         },
+        "headless_only": {
+          "description": "Leave this procedure out of the TUI menu, for checks meant for CI or\ncron. The palette still lists it, and every kind of run includes it.",
+          "type": "boolean",
+          "default": false
+        },
         "name": {
           "type": "string"
         },

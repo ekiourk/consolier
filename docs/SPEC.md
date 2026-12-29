@@ -77,6 +77,7 @@ tree, and row-aware `actions`.
 - name: restart-unit
   doc: ...
   destructive: true        # confirm dialog; skipped by run-all unless included
+  headless_only: false     # true leaves it out of the TUI menu (see below)
   warn_only: false         # downgrade FAIL/ERROR to WARN (environment gap)
   timeout: 60s             # limit for all steps together
   requires: {connections: [...], plugins: [...], env: [...], commands: [...]}
@@ -84,6 +85,11 @@ tree, and row-aware `actions`.
   steps: [...]
   output: [{widget: log, from: "step-id [| jq]"}]
 ```
+
+`headless_only`: for checks meant for CI or cron that would clutter the menu.
+The TUI palette still lists them, and `consolier run`, `run --section` and
+run-all treat them like any other procedure. consolier 1.0.0-rc.3 and older
+reject a deck that uses this field.
 
 `output`: what the TUI shows when the run finishes, one panel per entry.
 `widget` is `table`, `keyvalue`, `log`, `text`, `markdown`, `tree` or `gauge`
