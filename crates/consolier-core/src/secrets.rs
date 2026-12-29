@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn cmd_ref_resolves() {
-        let mut v = serde_json::json!("${cmd:echo -n abc-def}");
+        let mut v = serde_json::json!("${cmd:echo abc-def}");
         let secrets = resolve_refs(&mut v).unwrap();
         assert_eq!(v, "abc-def");
         assert_eq!(secrets, vec!["abc-def"]);

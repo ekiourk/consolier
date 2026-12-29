@@ -1,8 +1,8 @@
 # Changelog
 
-## 1.0.0-rc.2 (2026-12-29)
+## 1.0.0-rc.3 (2026-12-29)
 
-Changes since 1.0.0-rc.1.
+Changes since 1.0.0-rc.1. Version 1.0.0-rc.2 was never published.
 
 ### Before you upgrade
 
