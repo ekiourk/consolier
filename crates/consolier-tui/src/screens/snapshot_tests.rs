@@ -21,7 +21,7 @@ use super::section_run::SectionRunScreen;
 use super::view::ViewScreen;
 use crate::app::Nav;
 
-fn render(width: u16, height: u16, draw: impl FnOnce(&mut ratatui::Frame)) -> String {
+pub(super) fn render(width: u16, height: u16, draw: impl FnOnce(&mut ratatui::Frame)) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
     terminal.draw(draw).expect("draw");
     let buffer = terminal.backend().buffer();
@@ -384,14 +384,19 @@ fn run_screen_streaming_and_finished() {
     });
     for i in 1..=3 {
         screen.on_run_event(RunEvent::Output {
+            step: 0,
             line: format!("restarting… step output {i}"),
         });
     }
-    screen.on_run_event(RunEvent::StepFinished {
+    let restart = StepReport {
         index: 0,
+        id: Some("restart".into()),
         verdict: Verdict::Ok,
         message: None,
-    });
+        duration: Duration::from_millis(150),
+        result: json!({"success": true, "exit_code": 0}),
+    };
+    screen.on_run_event(RunEvent::StepFinished(restart.clone()));
     screen.on_run_event(RunEvent::StepStarted {
         index: 1,
         id: Some("state".into()),
@@ -401,32 +406,19 @@ fn run_screen_streaming_and_finished() {
         render(80, 24, |f| screen.render(f))
     );
 
-    screen.on_run_event(RunEvent::StepFinished {
+    let state = StepReport {
         index: 1,
+        id: Some("state".into()),
         verdict: Verdict::Warn,
         message: Some("state flapped once".into()),
-    });
+        duration: Duration::from_millis(90),
+        result: json!({"success": true, "exit_code": 0}),
+    };
+    screen.on_run_event(RunEvent::StepFinished(state.clone()));
     screen.on_done(Report {
         procedure: "restart-unit".into(),
         verdict: Verdict::Warn,
-        steps: vec![
-            StepReport {
-                index: 0,
-                id: Some("restart".into()),
-                verdict: Verdict::Ok,
-                message: None,
-                duration: Duration::from_millis(150),
-                result: json!({"success": true}),
-            },
-            StepReport {
-                index: 1,
-                id: Some("state".into()),
-                verdict: Verdict::Warn,
-                message: Some("state flapped once".into()),
-                duration: Duration::from_millis(90),
-                result: json!({"success": true}),
-            },
-        ],
+        steps: vec![restart, state],
         duration: Duration::from_millis(2340),
         params,
     });
@@ -440,6 +432,7 @@ fn run_screen_scrolled_to_top_keeps_full_window() {
     let mut screen = RunScreen::new(&procedure, json!({}), &Redactor::default());
     for i in 1..=100 {
         screen.on_run_event(RunEvent::Output {
+            step: 0,
             line: format!("log line {i:03}"),
         });
     }
@@ -474,6 +467,7 @@ fn section_run_screen() {
         name: "journal-errors".into(),
     });
     screen.on_event(SectionEvent::Run(RunEvent::Output {
+        step: 0,
         line: "checking journal…".into(),
     }));
     screen.on_event(SectionEvent::ProcedureFinished {

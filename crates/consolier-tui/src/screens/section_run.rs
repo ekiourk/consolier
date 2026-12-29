@@ -34,7 +34,7 @@ impl SectionRunScreen {
     pub fn on_event(&mut self, ev: SectionEvent) {
         match ev {
             SectionEvent::ProcedureStarted { index, .. } => self.current = Some(index),
-            SectionEvent::Run(RunEvent::Output { line }) => self.output.push(line),
+            SectionEvent::Run(RunEvent::Output { line, .. }) => self.output.push(line),
             SectionEvent::Run(_) => {}
             SectionEvent::ProcedureFinished { index, verdict } => {
                 if let Some(row) = self.rows.get_mut(index) {

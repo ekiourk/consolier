@@ -19,8 +19,13 @@ into the highlighted field; ←/→ cycles choices, including options fetched
 live from the system. Enter runs. Nothing runs while a required field is
 empty.
 
-**Run** shows the step ladder with live verdicts on the left and streaming
-output on the right. esc cancels a running procedure.
+**Run** shows the steps on the left, each with its verdict, what it found (such
+as `HTTP 200` or `exit 0`) and how long it took. Output streams in on the
+right. When the run finishes, the right side shows the procedure's declared
+output, or the step that failed. ←/→ goes through the steps: each shows what it
+printed, or its result as JSON if it printed nothing. `o` switches between the
+declared output and everything that was printed. esc cancels a running
+procedure.
 
 **Run-all**: `a` on a section runs everything in it sequentially. It never
 aborts on failure and skips destructive procedures; `e` exports the report.
@@ -39,6 +44,10 @@ aborts on failure and skips destructive procedures; `e` exports the report.
 
 Views add: `jk` to move, enter or an action key on the selected row, `/` to
 filter, `s`/`S` to sort by column and direction, `r` to refresh.
+
+Runs add: `←→` (or `h`/`l`) to select a step, `o` for the declared or the raw
+output, `jk` to scroll, `g`/`G` for the top or the end, and tab to move between
+several output panels.
 
 ## The log drawer (F12)
 

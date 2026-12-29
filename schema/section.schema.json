@@ -495,7 +495,7 @@
           "type": "string"
         },
         "widget": {
-          "description": "Widget kind: table/keyvalue/log/text/tree/...",
+          "description": "Widget kind: table, keyvalue, log, text, markdown, tree or gauge.",
           "type": "string"
         }
       },

@@ -1,13 +1,16 @@
-use consolier_core::{Redactor, Report, RunEvent, Verdict};
-use consolier_spec::Procedure;
+use consolier_core::{Redactor, Report, RunEvent, StepReport, Verdict};
+use consolier_spec::{OutputSpec, Procedure};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use ratatui::layout::{Constraint, Layout};
-use ratatui::text::Line;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, Paragraph};
 use serde_json::Value;
 
+use super::output::OutputPanels;
 use crate::app::Nav;
+use crate::data::wrap;
 use crate::theme;
 
 /// The visible window of a scrollback: `scroll` is the index one past the
@@ -19,21 +22,84 @@ pub fn scroll_window(scroll: Option<usize>, len: usize, visible: usize) -> (usiz
     (end.saturating_sub(visible), end)
 }
 
+/// Where a scrollback is; `At` is the index one past the last visible line.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Scroll {
+    Top,
+    At(usize),
+    /// Follow the newest line.
+    Tail,
+}
+
+impl Scroll {
+    /// The visible lines. Keeps the stored position inside the same bounds,
+    /// so repeated key presses beyond the top do not accumulate.
+    pub fn window(&mut self, len: usize, visible: usize) -> std::ops::Range<usize> {
+        let at = match self {
+            Scroll::Top => Some(0),
+            Scroll::At(end) => Some(*end),
+            Scroll::Tail => None,
+        };
+        let (start, end) = scroll_window(at, len, visible);
+        if at.is_some() {
+            *self = Scroll::At(end);
+        }
+        start..end
+    }
+
+    fn up(&mut self, len: usize) {
+        *self = match self {
+            Scroll::Top => Scroll::Top,
+            Scroll::At(end) => Scroll::At(end.saturating_sub(1)),
+            Scroll::Tail => Scroll::At(len.saturating_sub(1)),
+        };
+    }
+
+    fn down(&mut self, len: usize) {
+        *self = match self {
+            Scroll::Top if len > 1 => Scroll::At(1),
+            Scroll::At(end) if *end + 1 < len => Scroll::At(*end + 1),
+            _ => Scroll::Tail,
+        };
+    }
+}
+
 struct StepRow {
-    id: Option<String>,
-    verdict: Option<Verdict>,
-    message: Option<String>,
+    name: String,
+    /// The connector, when the step has one and keeps its result as it is.
+    kind: Option<&'static str>,
+    /// Positions of this step's lines in the output.
+    lines: Vec<usize>,
+    report: Option<StepReport>,
+    /// The result as indented JSON, shown for steps that print nothing.
+    result: Vec<String>,
+}
+
+/// What the right-hand pane shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    /// The panels declared under `output`.
+    Output,
+    /// Everything all steps printed.
+    Log,
+    Step(usize),
 }
 
 pub struct RunScreen {
     procedure: String,
+    outputs: Vec<OutputSpec>,
+    panels: OutputPanels,
     steps: Vec<StepRow>,
     current: Option<usize>,
     output: Vec<String>,
-    scroll: Option<usize>,
+    /// `None` until the user picks something: then `automatic` decides.
+    shown: Option<Shown>,
+    /// `None` until the user scrolls.
+    scroll: Option<Scroll>,
     report: Option<Report>,
     cancelled: bool,
     params: Value,
+    redact: Redactor,
 }
 
 impl RunScreen {
@@ -45,40 +111,61 @@ impl RunScreen {
         let steps = procedure
             .steps
             .iter()
-            .map(|s| StepRow {
-                id: s.id.clone(),
-                verdict: None,
-                message: None,
+            .enumerate()
+            .map(|(i, s)| StepRow {
+                name: s.id.clone().unwrap_or_else(|| format!("step #{}", i + 1)),
+                kind: match s.transform {
+                    None => s.call_kinds().first().copied(),
+                    Some(_) => None,
+                },
+                lines: Vec::new(),
+                report: None,
+                result: Vec::new(),
             })
             .collect();
         RunScreen {
             procedure: procedure.name.clone(),
+            outputs: procedure.output.clone(),
+            panels: OutputPanels::default(),
             steps,
             current: None,
             output: Vec::new(),
+            shown: None,
             scroll: None,
             report: None,
             cancelled: false,
             params,
+            redact: redact.clone(),
         }
     }
 
     pub fn on_run_event(&mut self, ev: RunEvent) {
         match ev {
             RunEvent::StepStarted { index, .. } => self.current = Some(index),
-            RunEvent::Output { line } => self.output.push(line),
-            RunEvent::StepFinished {
-                index,
-                verdict,
-                message,
-            } => {
-                if let Some(row) = self.steps.get_mut(index) {
-                    row.verdict = Some(verdict);
-                    row.message = message;
+            RunEvent::Output { step, line } => {
+                if let Some(row) = self.steps.get_mut(step) {
+                    row.lines.push(self.output.len());
                 }
+                self.output.push(line);
             }
+            RunEvent::StepFinished(report) => self.finish_step(report),
             RunEvent::Finished { .. } => {}
         }
+    }
+
+    fn finish_step(&mut self, report: StepReport) {
+        let Some(row) = self.steps.get_mut(report.index) else {
+            return;
+        };
+        if row.report.is_some() {
+            return;
+        }
+        if !report.result.is_null() {
+            let json = serde_json::to_string_pretty(&report.result).unwrap_or_default();
+            let lines = json.lines().map(|l| self.redact.redact_str(l));
+            row.result = lines.collect();
+        }
+        row.report = Some(report);
     }
 
     pub fn finished(&self) -> bool {
@@ -86,72 +173,185 @@ impl RunScreen {
     }
 
     pub fn on_done(&mut self, report: Report) {
+        match self.scroll {
+            // Someone is reading further up: leave them there.
+            Some(Scroll::Top | Scroll::At(_)) => self.shown = Some(self.shown()),
+            _ if self.shown.is_none() => self.scroll = None,
+            _ => {}
+        }
+        // Steps skipped after a failure are only in the report.
+        for step in &report.steps {
+            self.finish_step(step.clone());
+        }
+        self.panels = OutputPanels::new(&self.outputs, &report, &self.redact);
         self.report = Some(report);
         self.current = None;
     }
 
+    /// What to show until the user picks something.
+    fn automatic(&self) -> Shown {
+        let Some(report) = &self.report else {
+            return Shown::Log;
+        };
+        if let Some(failed) = report.steps.iter().find(|s| s.verdict.is_bad()) {
+            return Shown::Step(failed.index);
+        }
+        if !self.panels.is_empty() {
+            return Shown::Output;
+        }
+        let with_result = report.steps.iter().rfind(|s| !s.result.is_null());
+        match with_result {
+            Some(step) if self.output.is_empty() => Shown::Step(step.index),
+            _ => Shown::Log,
+        }
+    }
+
+    fn shown(&self) -> Shown {
+        self.shown.unwrap_or_else(|| self.automatic())
+    }
+
+    fn show(&mut self, shown: Shown) {
+        // During a run the overview is not a choice to keep: the declared
+        // output only exists once the run finishes.
+        let keep = self.finished() || shown != Shown::Log;
+        self.shown = keep.then_some(shown);
+        self.scroll = None;
+    }
+
+    /// The view of the whole run, next to the single steps.
+    fn overview(&self) -> Shown {
+        if self.panels.is_empty() {
+            Shown::Log
+        } else {
+            Shown::Output
+        }
+    }
+
+    /// Lines of the selected step or of all steps.
+    fn text(&self) -> Vec<&str> {
+        match self.shown() {
+            Shown::Step(i) if self.steps[i].lines.is_empty() => {
+                self.steps[i].result.iter().map(String::as_str).collect()
+            }
+            Shown::Step(i) => {
+                let lines = self.steps[i].lines.iter();
+                lines.map(|line| self.output[*line].as_str()).collect()
+            }
+            _ => self.output.iter().map(String::as_str).collect(),
+        }
+    }
+
+    fn position(&self) -> Scroll {
+        self.scroll.unwrap_or(match self.shown() {
+            // Results are read from the start, printed output from the end.
+            Shown::Step(i) if self.steps[i].lines.is_empty() => Scroll::Top,
+            _ => Scroll::Tail,
+        })
+    }
+
+    fn scroll_by(&mut self, scroll: impl FnOnce(&mut Scroll, usize)) {
+        if self.shown() == Shown::Output {
+            self.panels.scroll(scroll);
+        } else {
+            let mut position = self.position();
+            scroll(&mut position, self.text().len());
+            self.scroll = Some(position);
+        }
+    }
+
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
+        let last = self.steps.len().checked_sub(1);
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
                 if self.report.is_none() && !self.cancelled {
                     // First esc cancels; App sees Back and cancels the token.
                     self.cancelled = true;
                 }
-                Nav::Back
+                return Nav::Back;
             }
-            KeyCode::Up | KeyCode::Char('k') => {
-                let cur = self.scroll.unwrap_or(self.output.len());
-                self.scroll = Some(cur.saturating_sub(1));
-                Nav::None
-            }
-            KeyCode::Down | KeyCode::Char('j') => {
-                let cur = self.scroll.unwrap_or(self.output.len());
-                let next = cur + 1;
-                self.scroll = if next >= self.output.len() {
-                    None
-                } else {
-                    Some(next)
-                };
-                Nav::None
-            }
-            KeyCode::End | KeyCode::Char('G') => {
-                self.scroll = None;
-                Nav::None
-            }
-            _ => Nav::None,
+            KeyCode::Up | KeyCode::Char('k') => self.scroll_by(Scroll::up),
+            KeyCode::Down | KeyCode::Char('j') => self.scroll_by(Scroll::down),
+            KeyCode::Home | KeyCode::Char('g') => self.scroll_by(|s, _| *s = Scroll::Top),
+            KeyCode::End | KeyCode::Char('G') => self.scroll_by(|s, _| *s = Scroll::Tail),
+            KeyCode::Right | KeyCode::Char('l') => self.show(match self.shown() {
+                Shown::Step(i) if Some(i) == last => self.overview(),
+                Shown::Step(i) => Shown::Step(i + 1),
+                _ => last.map_or(Shown::Log, |_| Shown::Step(0)),
+            }),
+            KeyCode::Left | KeyCode::Char('h') => self.show(match self.shown() {
+                Shown::Step(0) => self.overview(),
+                Shown::Step(i) => Shown::Step(i - 1),
+                _ => last.map_or(Shown::Log, Shown::Step),
+            }),
+            KeyCode::Char('o') => self.show(match self.shown() {
+                Shown::Output => Shown::Log,
+                _ => self.overview(),
+            }),
+            KeyCode::Tab if self.shown() == Shown::Output => self.panels.focus_next(),
+            _ => {}
         }
+        Nav::None
     }
 
     pub fn render(&mut self, frame: &mut Frame) {
         let [main, bar] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
         let [left, right] =
-            Layout::horizontal([Constraint::Percentage(32), Constraint::Fill(1)]).areas(main);
+            Layout::horizontal([Constraint::Percentage(40), Constraint::Fill(1)]).areas(main);
 
-        let items: Vec<ListItem> = self
-            .steps
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let name = s.id.clone().unwrap_or_else(|| format!("step #{}", i + 1));
-                let line = match s.verdict {
-                    Some(v) => Line::from(vec![
-                        ratatui::text::Span::styled(format!("{v:5} "), theme::verdict_style(v)),
-                        ratatui::text::Span::raw(name),
-                    ]),
-                    None if self.current == Some(i) => Line::styled(
-                        format!("  ⟳   {name}"),
-                        ratatui::style::Style::default().fg(theme::accent()),
-                    ),
-                    None => Line::styled(
-                        format!("      {name}"),
-                        ratatui::style::Style::default().fg(theme::muted()),
-                    ),
-                };
-                ListItem::new(line)
-            })
-            .collect();
+        self.render_steps(frame, left);
+        if self.shown() == Shown::Output {
+            self.panels.render(frame, right);
+        } else {
+            self.render_text(frame, right);
+        }
 
+        let mut hints = String::from(match self.report {
+            None => " esc cancel   ←→ steps   jk scroll",
+            Some(_) => " esc back   ←→ steps   jk scroll",
+        });
+        if !self.panels.is_empty() {
+            hints.push_str(match self.shown() {
+                Shown::Output => "   o raw output",
+                _ => "   o output",
+            });
+        }
+        if self.shown() == Shown::Output && self.panels.has_several() {
+            hints.push_str("   tab next panel");
+        }
+        let reports = || self.steps.iter().filter_map(|s| s.report.as_ref());
+        let msg = reports()
+            .find(|r| r.verdict.is_bad())
+            .and_then(|r| r.message.clone())
+            .or_else(|| reports().rev().find_map(|r| r.message.clone()))
+            .unwrap_or_else(|| format!("params: {}", self.params));
+        super::hint_bar(frame, bar, &format!("{hints}   {msg}"));
+    }
+
+    fn render_steps(&self, frame: &mut Frame, area: Rect) {
+        let muted = Style::default().fg(theme::muted());
+        let selected = self.shown();
+        let items = self.steps.iter().enumerate().map(|(i, s)| {
+            let name = &s.name;
+            let line = match &s.report {
+                Some(r) => Line::from(vec![
+                    Span::styled(format!("{:5} ", r.verdict), theme::verdict_style(r.verdict)),
+                    Span::raw(name.clone()),
+                    Span::styled(format!("  {}", summary(s.kind, r)), muted),
+                ]),
+                None if self.current == Some(i) => Line::styled(
+                    format!("  ⟳   {name}"),
+                    Style::default().fg(theme::accent()),
+                ),
+                None => Line::styled(format!("      {name}"), muted),
+            };
+            let item = ListItem::new(line);
+            if selected == Shown::Step(i) {
+                item.style(theme::selected_style())
+            } else {
+                item
+            }
+        });
         let title = match &self.report {
             Some(r) => format!(
                 " {} — {} ({:.2}s) ",
@@ -161,45 +361,105 @@ impl RunScreen {
             ),
             None => format!(" {} — running… ", self.procedure),
         };
-        frame.render_widget(List::new(items).block(Block::bordered().title(title)), left);
-
-        let visible = right.height.saturating_sub(2) as usize;
-        let (start, end) = scroll_window(self.scroll, self.output.len(), visible);
-        // Keep the stored position inside the same bounds so repeated key
-        // presses beyond the top do not accumulate.
-        if let Some(s) = self.scroll.as_mut() {
-            *s = end;
-        }
-        let text = self.output[start..end].join("\n");
-        let at_tail = self.scroll.is_none_or(|s| s >= self.output.len());
-        let following = if at_tail { "" } else { " (scrolled)" };
-        frame.render_widget(
-            Paragraph::new(text).block(
-                Block::bordered()
-                    .title(format!(" output ({} lines){following} ", self.output.len())),
-            ),
-            right,
-        );
-
-        let msg = self
-            .steps
-            .iter()
-            .rev()
-            .find_map(|s| s.message.clone())
-            .unwrap_or_else(|| format!("params: {}", self.params));
-        super::hint_bar(
-            frame,
-            bar,
-            &format!(
-                " esc {}   jk scroll   G follow   {msg}",
-                if self.report.is_none() {
-                    "cancel"
-                } else {
-                    "back"
-                }
-            ),
-        );
+        frame.render_widget(List::new(items).block(Block::bordered().title(title)), area);
     }
+
+    /// What the selected step says about its verdict, such as why it failed.
+    fn message(&self) -> Option<(&str, Verdict)> {
+        let Shown::Step(i) = self.shown() else {
+            return None;
+        };
+        let report = self.steps[i].report.as_ref()?;
+        Some((report.message.as_deref()?, report.verdict))
+    }
+
+    fn render_text(&mut self, frame: &mut Frame, area: Rect) {
+        let mut area = area;
+        if let Some((message, verdict)) = self.message() {
+            let width = area.width.saturating_sub(2).max(1) as usize;
+            let lines: Vec<String> = message.lines().flat_map(|l| wrap(l, width)).collect();
+            // Leave at least half the pane to the output, if there is any.
+            let height = match self.text().is_empty() {
+                true => area.height,
+                false => (lines.len() as u16).saturating_add(2).min(area.height / 2),
+            };
+            let parts = Layout::vertical([Constraint::Length(height), Constraint::Fill(1)]);
+            let [top, rest] = parts.areas(area);
+            let block = Block::bordered().title(format!(" {verdict} "));
+            let text = Paragraph::new(lines.join("\n")).block(block);
+            frame.render_widget(text.style(theme::verdict_style(verdict)), top);
+            if rest.is_empty() {
+                return;
+            }
+            area = rest;
+        }
+        let text = self.text();
+        let len = text.len();
+        let mut position = self.position();
+        let shown = position.window(len, area.height.saturating_sub(2) as usize);
+        let scrolled = match self.scroll {
+            Some(_) if shown.end < len => " (scrolled)",
+            _ => "",
+        };
+        let title = match self.shown() {
+            Shown::Step(i) => {
+                let step = &self.steps[i];
+                let what = match step.lines.is_empty() && !step.result.is_empty() {
+                    true => "result",
+                    false => "output",
+                };
+                format!(" {}: {what} ({len} lines){scrolled} ", step.name)
+            }
+            _ => format!(" output ({len} lines){scrolled} "),
+        };
+        let paragraph = Paragraph::new(text[shown].join("\n"));
+        frame.render_widget(paragraph.block(Block::bordered().title(title)), area);
+        if self.scroll.is_some() {
+            self.scroll = Some(position);
+        }
+    }
+}
+
+/// A few words on what a finished step found, and how long it took.
+fn summary(kind: Option<&str>, report: &StepReport) -> String {
+    let result = &report.result;
+    let count =
+        |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let length = |field: &str| result[field].as_array().map(Vec::len);
+    let found = match kind {
+        // `for_each` collects one result per item.
+        Some(_) if result.is_array() => result
+            .as_array()
+            .map(|items| count(items.len(), "item", "items")),
+        Some("exec") => result["exit_code"]
+            .as_i64()
+            .map(|code| format!("exit {code}")),
+        Some("http" | "net") => {
+            let status = result["status"].as_u64().map(|s| format!("HTTP {s}"));
+            let connected = (result["connected"] == true).then(|| "connected".to_string());
+            let days = result["days_until_expiry"].as_i64();
+            let addresses = length("addresses").filter(|n| *n > 0);
+            status
+                .or(connected)
+                .or(days.map(|d| format!("{d}d left")))
+                .or(addresses.map(|n| count(n, "address", "addresses")))
+        }
+        Some("sql") if result["success"] == true => length("rows").map(|n| count(n, "row", "rows")),
+        Some("kubernetes") => length("items").map(|n| count(n, "item", "items")),
+        Some("grpc") => result["status"].as_str().map(String::from),
+        _ => None,
+    };
+    let first_line = |m: &String| m.lines().next().unwrap_or("").to_string();
+    let found = found.or(report.message.as_ref().map(first_line));
+    let took = report.duration;
+    let took = match took.as_millis() {
+        // An assert or a skipped step takes no time worth showing.
+        _ if kind.is_none() || report.verdict == Verdict::Skip => None,
+        ms @ ..1000 => Some(format!("{ms}ms")),
+        _ => Some(format!("{:.1}s", took.as_secs_f64())),
+    };
+    let parts: Vec<String> = [found, took].into_iter().flatten().collect();
+    parts.join(" · ")
 }
 
 #[cfg(test)]
