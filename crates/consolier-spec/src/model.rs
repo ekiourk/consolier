@@ -275,6 +275,7 @@ pub struct Procedure {
     /// Downgrades FAIL/ERROR to WARN (environment gap, not defect).
     #[serde(default)]
     pub warn_only: bool,
+    /// Limit for all steps together.
     #[serde(default)]
     pub timeout: Option<HumanDuration>,
     #[serde(default)]
@@ -417,6 +418,8 @@ pub struct Step {
     pub fail: Option<String>,
     #[serde(default)]
     pub warn_only: bool,
+    /// Limit for the whole step: all attempts, the waits between them, and
+    /// all `for_each` items together.
     #[serde(default)]
     pub timeout: Option<HumanDuration>,
     /// Stream the call's raw output to the run pane.

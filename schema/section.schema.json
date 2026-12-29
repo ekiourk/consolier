@@ -676,6 +676,7 @@
           }
         },
         "timeout": {
+          "description": "Limit for all steps together.",
           "anyOf": [
             {
               "$ref": "#/$defs/Duration"
@@ -887,6 +888,7 @@
           "default": null
         },
         "timeout": {
+          "description": "Limit for the whole step: all attempts, the waits between them, and\nall `for_each` items together.",
           "anyOf": [
             {
               "$ref": "#/$defs/Duration"

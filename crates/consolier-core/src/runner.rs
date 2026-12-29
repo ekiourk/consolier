@@ -164,7 +164,7 @@ pub async fn run_procedure(
     let mut verdict = Verdict::Skip;
     let mut abort: Option<String> = None;
 
-    let deadline = procedure.timeout.map(|t| started + t.0);
+    let deadline = procedure.timeout.and_then(|t| after(t.0));
 
     for (index, step) in procedure.steps.iter().enumerate() {
         let id = step.id.clone();
@@ -325,8 +325,14 @@ async fn run_step(
     step: &Step,
     ctx: &Value,
     opts: &RunOptions,
-    deadline: Option<Instant>,
+    procedure_deadline: Option<tokio::time::Instant>,
 ) -> (Verdict, Option<String>, Option<Value>) {
+    // One limit for the whole step: every attempt, wait and `for_each` item.
+    let step_deadline = step.timeout.and_then(|t| after(t.0));
+    let deadline = [step_deadline, procedure_deadline]
+        .into_iter()
+        .flatten()
+        .min();
     if let Some(when) = &step.when {
         match eval(when, ctx) {
             Ok(out) if !truthy(&out) => {
@@ -364,9 +370,9 @@ async fn run_step(
         },
     };
 
-    let call_ctx = CallCtx {
+    let mut call_ctx = CallCtx {
         cancel: opts.cancel.clone(),
-        timeout: effective_timeout(step, deadline),
+        timeout: None, // set for each attempt
         emit: opts.events.as_ref().map(|tx| {
             let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
             let events = tx.clone();
@@ -390,7 +396,8 @@ async fn run_step(
 
     match items {
         None => {
-            let (v, m, r) = run_call_once(&connector, step, &payload, ctx, &call_ctx).await;
+            let (v, m, r) =
+                run_call(&connector, step, &payload, ctx, &mut call_ctx, deadline).await;
             verdict = v;
             message = m;
             result = r;
@@ -403,8 +410,15 @@ async fn run_step(
                 }
                 let mut item_ctx = ctx.clone();
                 item_ctx["item"] = item;
-                let (v, m, r) =
-                    run_call_once(&connector, step, &payload, &item_ctx, &call_ctx).await;
+                let (v, m, r) = run_call(
+                    &connector,
+                    step,
+                    &payload,
+                    &item_ctx,
+                    &mut call_ctx,
+                    deadline,
+                )
+                .await;
                 verdict = verdict.combine(v);
                 if message.is_none() {
                     message = m;
@@ -418,21 +432,33 @@ async fn run_step(
     (verdict, message, Some(result))
 }
 
-fn effective_timeout(step: &Step, deadline: Option<Instant>) -> Option<Duration> {
-    let step_t = step.timeout.map(|t| t.0);
-    let left = deadline.map(|d| d.saturating_duration_since(Instant::now()));
-    match (step_t, left) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
+/// This long from now; `None`, meaning never, if the clock cannot count so far.
+fn after(duration: Duration) -> Option<tokio::time::Instant> {
+    tokio::time::Instant::now().checked_add(duration)
 }
 
-async fn run_call_once(
+fn time_left(deadline: Option<tokio::time::Instant>) -> Option<Duration> {
+    deadline.map(|d| d.duration_since(tokio::time::Instant::now()))
+}
+
+/// The outcome when the deadline passes: what the last finished attempt
+/// found, if there was one, says more than the timeout alone.
+fn timed_out(last: Option<(Verdict, Option<String>, Value)>) -> (Verdict, Option<String>, Value) {
+    let (message, result) = match last {
+        Some((_, Some(found), result)) => (format!("timed out; {found}"), result),
+        _ => ("timed out".into(), Value::Null),
+    };
+    (Verdict::Error, Some(message), result)
+}
+
+/// One call with its retries.
+async fn run_call(
     connector: &std::sync::Arc<dyn crate::connector::Connector>,
     step: &Step,
     payload: &Value,
     ctx: &Value,
-    call_ctx: &CallCtx,
+    call_ctx: &mut CallCtx,
+    deadline: Option<tokio::time::Instant>,
 ) -> (Verdict, Option<String>, Value) {
     let mut payload = payload.clone();
     if let Err(e) = render_payload(&mut payload, ctx) {
@@ -450,25 +476,28 @@ async fn run_call_once(
         .map(|r| r.every.0)
         .unwrap_or(Duration::ZERO);
 
-    let mut last: (Verdict, Option<String>, Value) =
-        (Verdict::Error, Some("no attempt ran".into()), Value::Null);
+    let mut last = None;
 
     for attempt in 1..=attempts {
         if call_ctx.cancel.is_cancelled() {
             return (Verdict::Error, Some("cancelled".into()), Value::Null);
         }
+        call_ctx.timeout = time_left(deadline);
+        if call_ctx.timeout.is_some_and(|left| left.is_zero()) {
+            return timed_out(last);
+        }
         tracing::debug!(target: "call", kind = %connector.kind(), attempt, "executing");
         let call_started = std::time::Instant::now();
         let fut = connector.execute(payload.clone(), call_ctx);
-        let outcome = match call_ctx.timeout {
-            Some(t) => match tokio::time::timeout(t, fut).await {
+        let outcome = match deadline {
+            Some(d) => match tokio::time::timeout_at(d, fut).await {
                 Ok(r) => r,
-                Err(_) => Err(ConnectorError::Timeout),
+                Err(_) => return timed_out(last),
             },
             None => fut.await,
         };
 
-        last = match outcome {
+        let failed = match outcome {
             Ok(mut result) => {
                 let ok = call_success(&result);
                 tracing::debug!(target: "call", kind = %connector.kind(), ok,
@@ -500,7 +529,7 @@ async fn run_call_once(
                         Ok(_) => (
                             Verdict::Fail,
                             Some(format!(
-                                "until condition not met after {attempts} attempt(s)"
+                                "until condition not met after {attempt} attempt(s)"
                             )),
                             result,
                         ),
@@ -525,16 +554,20 @@ async fn run_call_once(
             Err(e) => (Verdict::Error, Some(e.to_string()), Value::Null),
         };
 
-        if attempt < attempts {
-            tokio::select! {
-                _ = tokio::time::sleep(every) => {}
-                _ = call_ctx.cancel.cancelled() => {
-                    return (Verdict::Error, Some("cancelled".into()), Value::Null);
-                }
+        if attempt == attempts {
+            return failed;
+        }
+        last = Some(failed);
+        // Waking at the deadline is enough: the next round then times out.
+        let wait = time_left(deadline).map_or(every, |left| left.min(every));
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = call_ctx.cancel.cancelled() => {
+                return (Verdict::Error, Some("cancelled".into()), Value::Null);
             }
         }
     }
-    last
+    unreachable!("the last attempt returns")
 }
 
 #[cfg(test)]
