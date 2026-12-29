@@ -543,13 +543,12 @@ async fn cmd_run(
                         id.map(|i| format!(" [{i}]")).unwrap_or_default()
                     );
                 }
-                RunEvent::Output { line } => println!("{line}"),
-                RunEvent::StepFinished {
-                    verdict, message, ..
-                } => {
+                RunEvent::Output { line, .. } => println!("{line}"),
+                RunEvent::StepFinished(step) => {
                     eprintln!(
-                        "   {verdict}{}",
-                        message.map(|m| format!(" — {m}")).unwrap_or_default()
+                        "   {}{}",
+                        step.verdict,
+                        step.message.map(|m| format!(" — {m}")).unwrap_or_default()
                     );
                 }
                 RunEvent::Finished { .. } => {}
@@ -631,7 +630,7 @@ async fn cmd_run_section(
                 SectionEvent::ProcedureStarted { index, name } => {
                     eprintln!("━━ [{}] {name}", index + 1);
                 }
-                SectionEvent::Run(RunEvent::Output { line }) => println!("{line}"),
+                SectionEvent::Run(RunEvent::Output { line, .. }) => println!("{line}"),
                 SectionEvent::Run(_) => {}
                 SectionEvent::ProcedureFinished { verdict, .. } => eprintln!("   {verdict}"),
             }

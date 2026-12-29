@@ -185,6 +185,12 @@ fn validate_layout(
     }
 }
 
+/// The widgets a procedure's `output` can show. The others need a history or
+/// settings that `output` does not have.
+pub const OUTPUT_WIDGETS: [&str; 7] = [
+    "table", "keyvalue", "log", "text", "markdown", "tree", "gauge",
+];
+
 /// The `from` binding expressions of a widget.
 pub fn widget_from_exprs(w: &Widget) -> Vec<&str> {
     match w {
@@ -321,7 +327,18 @@ fn validate_procedure(deck: &Deck, p: &Procedure, ctx: &str, diags: &mut Vec<Dia
 
     let ids: HashSet<&str> = p.steps.iter().filter_map(|s| s.id.as_deref()).collect();
     for out in &p.output {
-        check_from(&out.from, &ids, "step id", &format!("{ctx}: output"), diags);
+        let ctx = format!("{ctx}: output");
+        check_from(&out.from, &ids, "step id", &ctx, diags);
+        if !OUTPUT_WIDGETS.contains(&out.widget.as_str()) {
+            let known = OUTPUT_WIDGETS.join(", ");
+            diags.push(Diagnostic::warning(
+                ctx,
+                format!(
+                    "widget {:?} cannot be shown here; use one of: {known}",
+                    out.widget
+                ),
+            ));
+        }
     }
     if let Some(req) = &p.requires {
         for c in &req.connections {
@@ -401,6 +418,30 @@ mod tests {
             .into_iter()
             .filter(|d| d.severity == Severity::Error && d.message.contains("secret"))
             .collect()
+    }
+
+    fn output_diagnostics(widget: &str) -> Vec<Diagnostic> {
+        validate(&deck_with_procedure(json!({
+            "name": "p1",
+            "doc": "d",
+            "steps": [{"id": "s", "exec": {"cmd": ["true"]}}],
+            "output": [{"widget": widget, "from": "s"}]
+        })))
+    }
+
+    #[test]
+    fn output_widget_that_cannot_be_shown_is_a_warning() {
+        // Not an error: these decks were accepted before, and still run.
+        let severities: Vec<_> = output_diagnostics("chart")
+            .iter()
+            .map(|d| d.severity)
+            .collect();
+        assert_eq!(severities, [Severity::Warning]);
+    }
+
+    #[test]
+    fn output_widget_that_can_be_shown_is_accepted() {
+        assert!(output_diagnostics("table").is_empty());
     }
 
     #[test]

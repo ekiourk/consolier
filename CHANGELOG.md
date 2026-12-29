@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The run screen shows a procedure's declared `output`** as tables, logs and
+  other panels when the run finishes. It used to be ignored, so `http`, `net`
+  and other steps that print nothing left the pane empty.
+- **Each step can be looked at on its own** with ←/→: what it printed, or its
+  result as JSON. The step list also says what each step found and how long it
+  took, such as `HTTP 200 · 2ms`.
+- `validate` warns about an `output` widget that cannot be shown there, such as
+  `chart`.
 - **View sources are fetched at the same time**, up to 8 at once, so a view is
   ready much sooner and sources that hang no longer add up. `plugin` sources
   are still fetched one after another. If a source relied on an earlier one

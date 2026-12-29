@@ -364,7 +364,7 @@ pub enum ParamType {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct OutputSpec {
-    /// Widget kind: table/keyvalue/log/text/tree/...
+    /// Widget kind: table, keyvalue, log, text, markdown, tree or gauge.
     pub widget: String,
     /// `step-id [| jq]`.
     pub from: String,

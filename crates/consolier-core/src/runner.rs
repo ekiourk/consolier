@@ -68,13 +68,13 @@ pub enum RunEvent {
         id: Option<String>,
     },
     Output {
+        /// Index of the step that printed it. The line may arrive after that
+        /// step has finished.
+        step: usize,
         line: String,
     },
-    StepFinished {
-        index: usize,
-        verdict: Verdict,
-        message: Option<String>,
-    },
+    /// Not sent for steps skipped because an earlier one failed.
+    StepFinished(StepReport),
     Finished {
         verdict: Verdict,
     },
@@ -95,6 +95,12 @@ fn send(events: &Option<tokio::sync::mpsc::UnboundedSender<RunEvent>>, ev: RunEv
     if let Some(tx) = events {
         let _ = tx.send(ev);
     }
+}
+
+/// Announce a finished step and add it to the report.
+fn finish(opts: &RunOptions, steps: &mut Vec<StepReport>, report: StepReport) {
+    send(&opts.events, RunEvent::StepFinished(report.clone()));
+    steps.push(report);
 }
 
 /// jq truthiness over the first output: null/false are falsy, no output is falsy.
@@ -185,7 +191,8 @@ pub async fn run_procedure(
         );
 
         let step_started = Instant::now();
-        let (mut v, message, result) = run_step(registry, deck, step, &ctx, &opts, deadline).await;
+        let (mut v, message, result) =
+            run_step(registry, deck, (index, step), &ctx, &opts, deadline).await;
         let message = message.map(|m| opts.redact.redact_str(&m));
         v = v.downgraded(step.warn_only);
 
@@ -221,22 +228,15 @@ pub async fn run_procedure(
                         .unwrap_or_else(|| format!("assert failed: {assert}"));
                     let msg = opts.redact.redact_str(&msg);
                     v = v.combine(Verdict::Fail).downgraded(step.warn_only);
-                    steps.push(StepReport {
+                    let report = StepReport {
                         index,
-                        id: id.clone(),
+                        id,
                         verdict: v,
                         message: Some(msg.clone()),
                         duration: step_started.elapsed(),
                         result: report_result(result),
-                    });
-                    send(
-                        &opts.events,
-                        RunEvent::StepFinished {
-                            index,
-                            verdict: v,
-                            message: Some(msg.clone()),
-                        },
-                    );
+                    };
+                    finish(&opts, &mut steps, report);
                     verdict = verdict.combine(v);
                     if v.is_bad() {
                         abort = Some(msg);
@@ -246,22 +246,15 @@ pub async fn run_procedure(
                 Err(e) => {
                     v = Verdict::Error.downgraded(step.warn_only);
                     let msg = opts.redact.redact_str(&format!("assert error: {e}"));
-                    steps.push(StepReport {
+                    let report = StepReport {
                         index,
-                        id: id.clone(),
+                        id,
                         verdict: v,
                         message: Some(msg.clone()),
                         duration: step_started.elapsed(),
                         result: report_result(result),
-                    });
-                    send(
-                        &opts.events,
-                        RunEvent::StepFinished {
-                            index,
-                            verdict: v,
-                            message: Some(msg.clone()),
-                        },
-                    );
+                    };
+                    finish(&opts, &mut steps, report);
                     verdict = verdict.combine(v);
                     if v.is_bad() {
                         abort = Some(msg);
@@ -271,26 +264,19 @@ pub async fn run_procedure(
             }
         }
 
-        steps.push(StepReport {
-            index,
-            id: id.clone(),
-            verdict: v,
-            message: message.clone(),
-            duration: step_started.elapsed(),
-            result: report_result(result),
-        });
         if v.is_bad() || v == Verdict::Warn {
             let m = message.as_deref().unwrap_or("");
             tracing::warn!(target: "run", procedure = %procedure.name, step = index + 1, verdict = %v, "{m}");
         }
-        send(
-            &opts.events,
-            RunEvent::StepFinished {
-                index,
-                verdict: v,
-                message,
-            },
-        );
+        let report = StepReport {
+            index,
+            id,
+            verdict: v,
+            message,
+            duration: step_started.elapsed(),
+            result: report_result(result),
+        };
+        finish(&opts, &mut steps, report);
         verdict = verdict.combine(v);
         if v.is_bad() {
             abort = Some("step failed".into());
@@ -322,7 +308,7 @@ pub async fn run_procedure(
 async fn run_step(
     registry: &Registry,
     deck: &Deck,
-    step: &Step,
+    (index, step): (usize, &Step),
     ctx: &Value,
     opts: &RunOptions,
     procedure_deadline: Option<tokio::time::Instant>,
@@ -380,6 +366,7 @@ async fn run_step(
             tokio::spawn(async move {
                 while let Some(line) = line_rx.recv().await {
                     let _ = events.send(RunEvent::Output {
+                        step: index,
                         line: redact.redact_str(&line),
                     });
                 }

@@ -1,7 +1,10 @@
 pub mod form;
 pub mod help;
 pub mod home;
+pub mod output;
 pub mod run;
+#[cfg(test)]
+mod run_tests;
 pub mod section_run;
 #[cfg(test)]
 mod snapshot_tests;

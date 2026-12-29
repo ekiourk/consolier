@@ -1,0 +1,20 @@
+---
+source: crates/consolier-tui/src/screens/run_tests.rs
+expression: run.shown()
+---
+┌ check — OK (0.01s) ──────────────────┐┌ models | [.json.data[] | {id, state: .status.value}] (2) ┐
+│OK    models  HTTP 200 · 2ms          ││id                            state                       │
+│                                      ││small                         ready                       │
+│                                      ││large                         loading                     │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+└──────────────────────────────────────┘└──────────────────────────────────────────────────────────┘
+ esc back   ←→ steps   jk scroll   o raw output   params: {}

@@ -15,7 +15,7 @@ use crate::theme;
 
 /// JSON as an indented tree, arrays as `[i]`, depth-capped. Object keys
 /// are display text here, so they are masked like other drawn strings.
-fn tree_lines(value: &Value, depth: usize, out: &mut Vec<String>, redact: &Redactor) {
+pub(crate) fn tree_lines(value: &Value, depth: usize, out: &mut Vec<String>, redact: &Redactor) {
     if depth > 7 || out.len() > 500 {
         return;
     }
