@@ -3,6 +3,7 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
@@ -27,9 +28,13 @@ jobs:
           cargo run -p consolier -- schema --out schema
           git diff --exit-code schema
 
-  # The same machine type as the macOS build in release.yml.
+  # The same machine type as the macOS build in release.yml. GitHub has few of
+  # these, so pull requests do not wait for one. To test a branch, run this
+  # workflow on it by hand.
   macos:
+    if: github.event_name != 'pull_request'
     runs-on: macos-15
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
