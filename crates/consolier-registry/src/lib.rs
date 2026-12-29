@@ -4,12 +4,15 @@
 //! ```text
 //! <repo>/index.json                                  {"registry_version":1,"plugins":["echo"]}
 //! <repo>/plugins/<name>/manifest.json                versions × targets × {url, sha256}
+//! <repo>/plugins/<name>/manifest.json.minisig        its detached minisign signature
 //! <repo>/plugins/<name>/<ver>/<target>/<binary>      the artifact
 //! <repo>/.../<binary>.minisig                        detached minisign signature
 //! ```
 //!
-//! Verification: sha256 always; a minisign signature against a configured
-//! public key unless `allow_unsigned` is set (the DuckDB model).
+//! Verification: sha256 always; minisign signatures of the manifest and the
+//! artifact against a configured public key unless `allow_unsigned` is set
+//! (the DuckDB model). The manifest's signature is what ties an artifact to
+//! its plugin name and version.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -28,6 +31,8 @@ pub enum RegistryError {
         "no signature key configured and {0} is unsigned-disallowed; pass --pubkey or --allow-unsigned"
     )]
     NoKey(String),
+    #[error("no signature for {0} ({1}); whoever runs the registry must sign this file")]
+    NoSignature(String, String),
     #[error("signature verification failed for {0}: {1}")]
     BadSignature(String, String),
     #[error(transparent)]
@@ -105,12 +110,6 @@ impl Repo {
         let raw = self.fetch("index.json").await?;
         serde_json::from_slice(&raw).map_err(|e| RegistryError::Invalid(format!("index.json: {e}")))
     }
-
-    pub async fn manifest(&self, name: &str) -> Result<PluginManifest> {
-        let rel = format!("plugins/{name}/manifest.json");
-        let raw = self.fetch(&rel).await?;
-        serde_json::from_slice(&raw).map_err(|e| RegistryError::Invalid(format!("{rel}: {e}")))
-    }
 }
 
 /// sha256 always; minisign against any configured key unless allow_unsigned.
@@ -144,17 +143,43 @@ impl Verifier {
                 got,
             ));
         }
+        self.check_signature(repo, &artifact.url, data).await
+    }
+
+    /// The manifest of this plugin, with its signature checked before
+    /// anything in it is used.
+    pub async fn manifest(&self, repo: &Repo, name: &str) -> Result<PluginManifest> {
+        let rel = format!("plugins/{name}/manifest.json");
+        let raw = repo.fetch(&rel).await?;
+        self.check_signature(repo, &rel, &raw).await?;
+        let manifest: PluginManifest = serde_json::from_slice(&raw)
+            .map_err(|e| RegistryError::Invalid(format!("{rel}: {e}")))?;
+        // Another plugin's manifest is validly signed too.
+        if manifest.name != name {
+            return Err(RegistryError::Invalid(format!(
+                "{rel} is for the plugin {:?}, not {name:?}",
+                manifest.name
+            )));
+        }
+        Ok(manifest)
+    }
+
+    /// Check `data`, fetched from `url`, against its `.minisig` file.
+    async fn check_signature(&self, repo: &Repo, url: &str, data: &[u8]) -> Result<()> {
         if self.pubkeys.is_empty() {
             return if self.allow_unsigned {
                 Ok(())
             } else {
-                Err(RegistryError::NoKey(artifact.url.clone()))
+                Err(RegistryError::NoKey(url.into()))
             };
         }
-        let sig_raw = repo.fetch(&format!("{}.minisig", artifact.url)).await?;
+        let sig_raw = repo
+            .fetch(&format!("{url}.minisig"))
+            .await
+            .map_err(|e| RegistryError::NoSignature(url.into(), e.to_string()))?;
         let sig_text = String::from_utf8_lossy(&sig_raw);
         let sig = minisign_verify::Signature::decode(&sig_text)
-            .map_err(|e| RegistryError::BadSignature(artifact.url.clone(), e.to_string()))?;
+            .map_err(|e| RegistryError::BadSignature(url.into(), e.to_string()))?;
         let mut last = String::new();
         for key in &self.pubkeys {
             match key.verify(data, &sig, false) {
@@ -162,7 +187,7 @@ impl Verifier {
                 Err(e) => last = e.to_string(),
             }
         }
-        Err(RegistryError::BadSignature(artifact.url.clone(), last))
+        Err(RegistryError::BadSignature(url.into(), last))
     }
 }
 
@@ -179,7 +204,7 @@ pub async fn install(
     version: Option<&str>,
     dest_root: &Path,
 ) -> Result<(PathBuf, String)> {
-    let manifest = repo.manifest(name).await?;
+    let manifest = verifier.manifest(repo, name).await?;
     let version = version.unwrap_or(&manifest.latest).to_string();
     let entry = manifest.versions.get(&version).ok_or_else(|| {
         RegistryError::Invalid(format!(
@@ -248,7 +273,7 @@ pub async fn update(
 ) -> Result<Vec<(String, String, String)>> {
     let mut updated = Vec::new();
     for (name, have) in installed(dest_root) {
-        let manifest = repo.manifest(&name).await?;
+        let manifest = verifier.manifest(repo, &name).await?;
         let newer = match (
             semver::Version::parse(&have),
             semver::Version::parse(&manifest.latest),
@@ -277,23 +302,29 @@ pub async fn mirror(repo: &Repo, dest: &Path) -> Result<usize> {
         let rel = format!("plugins/{name}/manifest.json");
         let raw = repo.fetch(&rel).await?;
         write_rel(dest, &rel, &raw)?;
-        files += 1;
+        files += 1 + mirror_signature(repo, dest, &rel).await?;
         let manifest: PluginManifest = serde_json::from_slice(&raw)
             .map_err(|e| RegistryError::Invalid(format!("{rel}: {e}")))?;
         for entry in manifest.versions.values() {
             for artifact in entry.targets.values().chain(entry.wasm.iter()) {
                 let raw = repo.fetch(&artifact.url).await?;
                 write_rel(dest, &artifact.url, &raw)?;
-                files += 1;
-                let sig_rel = format!("{}.minisig", artifact.url);
-                if let Ok(sig) = repo.fetch(&sig_rel).await {
-                    write_rel(dest, &sig_rel, &sig)?;
-                    files += 1;
-                }
+                files += 1 + mirror_signature(repo, dest, &artifact.url).await?;
             }
         }
     }
     Ok(files)
+}
+
+/// Copy the signature of a mirrored file, if there is one; returns how many
+/// files were written. Installing from the mirror is what checks it.
+async fn mirror_signature(repo: &Repo, dest: &Path, rel: &str) -> Result<usize> {
+    let sig_rel = format!("{rel}.minisig");
+    let Ok(sig) = repo.fetch(&sig_rel).await else {
+        return Ok(0);
+    };
+    write_rel(dest, &sig_rel, &sig)?;
+    Ok(1)
 }
 
 fn write_rel(root: &Path, rel: &str, data: &[u8]) -> Result<()> {
