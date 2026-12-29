@@ -105,6 +105,7 @@ an air gap is `consolier plugin mirror <dir>` plus pointing
 ```text
 index.json                              {"registry_version":1,"plugins":["echo"]}
 plugins/echo/manifest.json              see below
+plugins/echo/manifest.json.minisig
 plugins/echo/0.1.0/x86_64-linux/consolier-plugin-echo
 plugins/echo/0.1.0/x86_64-linux/consolier-plugin-echo.minisig
 ```
@@ -123,8 +124,25 @@ plugins/echo/0.1.0/x86_64-linux/consolier-plugin-echo.minisig
 }
 ```
 
-Verification on install: sha256 always; a minisign signature
-(`<artifact>.minisig`) against a key given via `--pubkey` /
-`$CONSOLIER_PLUGIN_PUBKEY`. `--allow-unsigned` skips only the signature
-check (the DuckDB model). Sign artifacts in CI with the standard `minisign`
-tool.
+Verification on install and update: sha256 always, and minisign signatures
+against a key given via `--pubkey` / `$CONSOLIER_PLUGIN_PUBKEY`. Two files need
+one, each in a `.minisig` file next to it:
+
+- the program, which shows that it comes from the key's owner
+- `manifest.json`, which ties each program to its plugin name and version, so
+  a registry cannot pass off an old or different signed program as this one
+
+Sign both in CI with the standard `minisign` tool, and sign the manifest again
+every time it changes:
+
+```sh
+minisign -S -s minisign.key -m plugins/echo/manifest.json
+```
+
+A registry can still offer an old manifest together with its old signature.
+`plugin update` does not go back to an older version because of that, as long as
+versions look like `1.2.3`, but `plugin install` would install the older one.
+
+`--allow-unsigned` allows installing without a key (the DuckDB model). Only
+sha256 is checked then, so you are trusting the registry completely. If a key
+is given as well, signatures are still required.
