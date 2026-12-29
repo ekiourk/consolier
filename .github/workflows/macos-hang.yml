@@ -1,0 +1,15 @@
+# Temporary: find the test that hangs on macOS.
+name: macos-hang
+on:
+  push:
+    branches: [ci/macos-hang]
+jobs:
+  hang:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --no-run --message-format=json > build.json
+      - run: python3 scripts/find-hang.py build.json
