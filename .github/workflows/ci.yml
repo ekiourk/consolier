@@ -30,7 +30,8 @@ jobs:
 
   # The same machine type as the macOS build in release.yml. GitHub has few of
   # these, so pull requests do not wait for one. To test a branch, run this
-  # workflow on it by hand.
+  # workflow on it by hand. The limit ends a run that gets stuck, as two did
+  # in December 2026 for a reason we could not find.
   macos:
     if: github.event_name != 'pull_request'
     runs-on: macos-15
