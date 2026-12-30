@@ -140,3 +140,44 @@ fn section_run_says_why_a_procedure_is_skipped() {
     let expected = format!("   SKIP — {NEEDS}\n");
     assert!(text(&output).contains(&expected), "{}", text(&output));
 }
+
+/// What `doctor` says about requirements.
+fn doctor(name: &str, requires: &str, of_the_procedure: &str) -> Vec<String> {
+    let output = Fixture::new(name, requires, of_the_procedure).consolier(&["doctor"]);
+    // It informs; it does not judge.
+    assert!(output.status.success(), "{}", text(&output));
+    let text = text(&output);
+    let lines = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("requires: "));
+    lines.map(String::from).collect()
+}
+
+#[test]
+fn doctor_names_what_the_deck_misses() {
+    let expected = format!("this deck {NEEDS}; it does not open here");
+    assert_eq!(doctor("doctor-deck", MISSING, "{}"), [expected]);
+}
+
+#[test]
+fn doctor_names_the_procedures_that_would_be_skipped() {
+    let expected = format!("procedure p {NEEDS}; it is skipped here");
+    assert_eq!(doctor("doctor-procedure", "{}", MISSING), [expected]);
+}
+
+#[test]
+fn doctor_names_the_deck_before_its_procedures() {
+    let tool = "{commands: [no-such-tool]}";
+    let needs = "needs the command \"no-such-tool\", which was not found";
+    let expected = [
+        format!("this deck {needs}; it does not open here"),
+        format!("procedure p {needs}; it is skipped here"),
+    ];
+    assert_eq!(doctor("doctor-both", tool, tool), expected);
+}
+
+#[test]
+fn doctor_says_so_if_nothing_is_missing() {
+    let there = "{commands: [/bin/sh], env: [THERE]}";
+    assert_eq!(doctor("doctor-there", there, there), ["nothing is missing"]);
+}

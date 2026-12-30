@@ -109,7 +109,8 @@ them as they are.
 `requires`: what the procedure needs of the machine. If anything is missing, no
 step runs and the verdict is SKIP, with all that is missing as the reason. The
 same field in `deck.yaml` refuses the whole deck instead. `consolier validate`
-does not look, so that CI can check a deck without having its tools.
+does not look, so that CI can check a deck without having its tools;
+`consolier doctor` lists all that is missing on this machine.
 
 - `commands`: programs on the `PATH` or in `/usr/local/sbin`, `/usr/sbin` or
   `/sbin`, where `sudo` finds them, or the path of one. They are not run. A
