@@ -6,6 +6,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, Paragraph};
 
 use crate::app::Nav;
+use crate::data;
 use crate::theme;
 
 pub struct SectionRunScreen {
@@ -120,8 +121,9 @@ impl SectionRunScreen {
         if let Some(s) = self.scroll.as_mut() {
             *s = end;
         }
+        let lines = self.output[start..end].join("\n");
         frame.render_widget(
-            Paragraph::new(self.output[start..end].join("\n"))
+            Paragraph::new(data::printable(&lines))
                 .block(Block::bordered().title(format!(" output ({} lines) ", self.output.len()))),
             right,
         );

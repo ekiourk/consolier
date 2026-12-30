@@ -60,8 +60,9 @@ result, enter to fold a branch of a tree, `o` for the declared output or everyth
 Addresses that start with `http://` or `https://` are underlined and can be
 opened, in most terminals with ctrl+click. An address that is cut or wrapped
 opens in full, and so does the text of a Markdown link. One that contains a
-masked secret is not a link, because it would lead to the wrong place. Terminals
-that do not support links show the text only.
+masked secret is not a link, because it would lead to the wrong place, and
+neither is one that stops at an unusual character, such as `{` or `\u0026`.
+Terminals that do not support links show the text only.
 
 ## The log drawer (F12)
 

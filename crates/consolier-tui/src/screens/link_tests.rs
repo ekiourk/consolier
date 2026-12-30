@@ -4,6 +4,7 @@ use consolier_core::Redactor;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use serde_json::{Value, json};
 
+use super::form::FormScreen;
 use super::help::HelpScreen;
 use super::run_tests::{Run, ok};
 use super::snapshot_tests::render;
@@ -297,4 +298,147 @@ fn window_over_a_link_stays_complete() {
     let window = shown.lines().find(|line| line.contains("Sure?")).unwrap();
     assert!(!window.contains("\x1b]8"), "{window:?}");
     assert!(!links(&mut app, 44, 14).is_empty());
+}
+
+/// Where the links on the screen lead.
+fn addresses(app: &mut App, width: u16, height: u16) -> Vec<String> {
+    let links = links(app, width, height).into_iter();
+    links.map(|(_, to)| to).collect()
+}
+
+#[test]
+fn text_after_a_tab_or_a_color_code_is_not_part_of_an_address() {
+    let steps = json!([{"id": "a", "exec": {"cmd": ["true"]}}]);
+    for text in [
+        "GET https://a.example/x\t200 OK",
+        "GET https://a.example/x\u{1b}[0m done",
+        "GET https://a.example/x\u{200b}y",
+    ] {
+        for widget in ["log", "text", "markdown", "keyvalue", "table"] {
+            let mut widget = json!({"type": widget});
+            if widget["type"] == "table" {
+                widget["columns"] = json!(["at"]);
+            }
+            let data = match widget["type"].as_str() {
+                Some("keyvalue" | "table") => json!({"at": text}),
+                _ => json!(text),
+            };
+            let mut app = view(widget.clone(), data, &[]);
+            let found = addresses(&mut app, 80, 6);
+            assert_eq!(found, ["https://a.example/x"], "{widget} {text:?}");
+        }
+        for output in ["log", "text", "keyvalue"] {
+            let from = match output {
+                "keyvalue" => "a",
+                _ => "a | .text",
+            };
+            let panels = json!([{"widget": output, "from": from}]);
+            let result = ok(json!({"text": text}));
+            let run = Run::new(steps.clone(), panels, &[], &[result]);
+            let found = addresses(&mut showing_run(run), 160, 12);
+            assert_eq!(found, ["https://a.example/x"], "{output} {text:?}");
+        }
+        let run = Run::new(steps.clone(), json!([]), &[(0, text)], &[]);
+        let found = addresses(&mut showing_run(run), 120, 10);
+        assert_eq!(found, ["https://a.example/x"], "printed {text:?}");
+    }
+}
+
+#[test]
+fn tab_in_a_cut_key_does_not_join_its_parts() {
+    let data = json!({"https://a.example/\tone/two/three/four": 1});
+    let mut app = view(json!({"type": "keyvalue"}), data, &[]);
+    assert_eq!(addresses(&mut app, 60, 5), ["https://a.example/"]);
+}
+
+#[test]
+fn address_with_an_unusual_character_is_not_cut_short_by_the_panel() {
+    let line = "https://a.example/builds/{id}/artifacts";
+    for width in 24..60 {
+        let mut app = view(json!({"type": "log"}), json!(line), &[]);
+        assert_eq!(links(&mut app, width, 5), [], "{width}");
+    }
+}
+
+#[test]
+fn cut_values_of_a_form_open_in_full() {
+    let procedure = json!({
+        "name": "deploy",
+        "params": [
+            {"name": "first", "default": "x"},
+            {"name": "page", "default": LONG},
+            {"name": "short", "default": "https://a.example/x"},
+        ],
+        "steps": [{"exec": {"cmd": ["true"]}}],
+    });
+    let procedure = serde_json::from_value(procedure).unwrap();
+    let redact = Redactor::new(Vec::<String>::new());
+    let form = FormScreen::new(procedure, &Default::default(), &redact);
+    let mut app = showing(Screen::Form(form));
+    for width in [60, 80, 160] {
+        let wanted = [LONG, "https://a.example/x"];
+        assert_eq!(addresses(&mut app, width, 14), wanted, "{width}");
+    }
+}
+
+#[test]
+fn markdown_link_after_an_unusual_character_is_on_its_own_text() {
+    for before in ["⚠️", "👨‍👩‍👧", "🇬🇷", "東", "لا"] {
+        let mut app = markdown(&format!("{before} see [docs](https://a.example/x) now"));
+        let wanted = pairs(&[("docs", "https://a.example/x")]);
+        assert_eq!(links(&mut app, 60, 5), wanted, "{before}");
+    }
+}
+
+#[test]
+fn link_far_outside_of_the_panel_does_not_appear_in_it() {
+    let code = format!("```\n{} https://a.example/x\n```", "x".repeat(65_536));
+    assert_eq!(links(&mut markdown(&code), 60, 5), []);
+}
+
+#[test]
+fn wrapped_text_of_a_run_opens_the_addresses_of_the_visible_lines() {
+    let steps = json!([{"id": "a", "exec": {"cmd": ["true"]}}]);
+    let panels = json!([{"widget": "text", "from": "a | .text"}]);
+    let lines: Vec<String> = (0..40).map(|n| format!("{LONG}/{n}")).collect();
+    let result = ok(json!({"text": lines.join("\n")}));
+    let run = Run::new(steps, panels, &[], &[result]);
+    let mut app = showing_run(run);
+    // Each address takes two lines, and four lines are visible.
+    let shown = |app: &mut App| addresses(app, 80, 7);
+    let to = |n: usize| format!("{LONG}/{n}");
+    assert_eq!(shown(&mut app), [to(0), to(0), to(1), to(1)]);
+    press(&mut app, "jj", 80, 7);
+    assert_eq!(shown(&mut app), [to(1), to(1), to(2), to(2)]);
+    press(&mut app, "G", 80, 7);
+    assert_eq!(shown(&mut app), [to(38), to(38), to(39), to(39)]);
+}
+
+#[test]
+fn cut_markdown_address_that_is_not_a_link_stays_none() {
+    // One column is left at the end of the first line, and 東 needs two.
+    for end in ["?t=•••", "Hodgkin–Huxley", "{id}"] {
+        let text = json!(format!("https://a.example/東/{end}"));
+        for widget in ["markdown", "text"] {
+            let mut app = view(json!({"type": widget}), text.clone(), &[]);
+            assert_eq!(links(&mut app, 21, 8), [], "{widget} {end}");
+        }
+    }
+    let mut app = markdown("https://a.example/x\u{ad}y now");
+    assert_eq!(links(&mut app, 60, 5), []);
+}
+
+#[test]
+fn tab_in_the_help_of_a_form_does_not_join_its_words() {
+    let procedure = json!({
+        "name": "deploy",
+        "doc": "see https://a.example/x\t200 ok",
+        "params": [{"name": "first", "default": "x"}],
+        "steps": [{"exec": {"cmd": ["true"]}}],
+    });
+    let procedure = serde_json::from_value(procedure).unwrap();
+    let redact = Redactor::new(Vec::<String>::new());
+    let form = FormScreen::new(procedure, &Default::default(), &redact);
+    let mut app = showing(Screen::Form(form));
+    assert_eq!(addresses(&mut app, 80, 14), ["https://a.example/x"]);
 }

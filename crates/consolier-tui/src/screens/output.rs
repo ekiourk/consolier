@@ -56,8 +56,8 @@ pub struct TableBody {
 /// Text whose long lines are wrapped.
 pub struct Prose {
     lines: Vec<String>,
-    /// `lines` wrapped to `width`.
-    wrapped: Vec<String>,
+    /// `lines` wrapped to `width`, and which line each one is from.
+    wrapped: Vec<(usize, String)>,
     width: usize,
     scroll: Scroll,
 }
@@ -172,14 +172,15 @@ impl Panel {
         let visible = inner.height as usize;
         match &mut self.body {
             Body::Message(text) => {
+                let text = data::printable(text);
                 frame.render_widget(
-                    Paragraph::new(text.as_str())
+                    Paragraph::new(text.as_ref())
                         .style(theme::token_style("warn"))
                         .wrap(Wrap { trim: false })
                         .block(block.title(format!(" {title} "))),
                     area,
                 );
-                links.find(frame.buffer_mut(), inner, text);
+                links.find(frame.buffer_mut(), inner, &text);
             }
             Body::Table(table) => table.render(frame, area, block, title, links),
             Body::Tree(tree) => {
@@ -199,16 +200,27 @@ impl Panel {
                 let width = inner.width.max(1) as usize;
                 if text.width != width {
                     text.width = width;
-                    let lines = text.lines.iter();
-                    text.wrapped = lines.flat_map(|l| data::wrap(l, width)).collect();
+                    let lines = text.lines.iter().enumerate();
+                    let wrap = |(i, l): (usize, &String)| {
+                        data::wrap(l, width).into_iter().map(move |l| (i, l))
+                    };
+                    text.wrapped = lines.flat_map(wrap).collect();
                 }
                 let shown = text.scroll.window(text.wrapped.len(), visible);
                 let title = format!(" {title} ");
+                let (from, shown): (Vec<usize>, Vec<&str>) = text.wrapped[shown]
+                    .iter()
+                    .map(|(from, line)| (*from, line.as_str()))
+                    .unzip();
                 frame.render_widget(
-                    Paragraph::new(text.wrapped[shown].join("\n")).block(block.title(title)),
+                    Paragraph::new(shown.join("\n")).block(block.title(title)),
                     area,
                 );
-                links.find(frame.buffer_mut(), inner, &text.lines.join("\n"));
+                if let (Some(first), Some(last)) = (from.first(), from.last()) {
+                    // There can be many more lines than these.
+                    let whole = text.lines[*first..=*last].join("\n");
+                    links.find(frame.buffer_mut(), inner, &whole);
+                }
             }
             Body::Markdown(text, scroll) => {
                 let lines = text.lines(inner.width as usize);
@@ -298,7 +310,8 @@ impl TableBody {
         frame.render_stateful_widget(table, area, &mut self.state);
         let shown = self.rows.iter().skip(self.state.offset());
         if pairs {
-            columns::find_links_in_pairs(links, frame.buffer_mut(), inner, shown);
+            let buffer = frame.buffer_mut();
+            columns::find_links_in_rows(links, buffer, inner, &columns::PAIRS, shown);
         } else {
             columns::find_links(links, frame.buffer_mut(), inner, &widths, shown);
         }
@@ -357,7 +370,8 @@ fn body(spec: &OutputSpec, report: &Report, redact: &Redactor) -> Result<Body, S
     let mut value = resolve(&spec.from, &report.steps)?;
     redact.redact_value(&mut value);
     let masked = |lines: Vec<String>| -> Vec<String> {
-        lines.iter().map(|line| redact.redact_str(line)).collect()
+        let lines = lines.iter().map(|line| redact.redact_str(line));
+        lines.map(|l| data::printable(&l).into_owned()).collect()
     };
     let empty = || format!("{} is empty", spec.from);
     Ok(match spec.widget.as_str() {

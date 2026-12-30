@@ -91,21 +91,22 @@ pub fn find_links<'a>(
     }
 }
 
-/// The columns of a table of names and values, which has no header.
+/// The columns of a table of names and values.
 pub const PAIRS: [Constraint; 2] = [Constraint::Percentage(35), Constraint::Fill(1)];
 
-pub fn find_links_in_pairs<'a>(
+/// The same for a table without a header, which ratatui divides into columns.
+pub fn find_links_in_rows<'a>(
     links: &mut Links,
     buffer: &Buffer,
     table: Rect,
+    columns: &[Constraint],
     rows: impl Iterator<Item = &'a Vec<String>>,
 ) {
-    for (line, pair) in table.rows().zip(rows) {
-        // As ratatui divides the row.
-        let columns = Layout::horizontal(PAIRS)
+    for (line, cells) in table.rows().zip(rows) {
+        let columns = Layout::horizontal(columns)
             .flex(Flex::Start)
             .spacing(GAP as u16);
-        for (text, cell) in pair.iter().zip(columns.split(line).iter()) {
+        for (text, cell) in cells.iter().zip(columns.split(line).iter()) {
             links.find(buffer, *cell, text);
         }
     }

@@ -133,7 +133,8 @@ fn text_of(value: &Value, redact: &Redactor) -> String {
 }
 
 fn prose(text: &str, redact: &Redactor) -> Body {
-    let lines = redact.redact_str(text).replace('\t', "    ");
+    let text = redact.redact_str(text);
+    let lines = data::printable(&text);
     let mut shown: Vec<String> = lines.lines().take(MAX_LINES).map(String::from).collect();
     if lines.lines().nth(MAX_LINES).is_some() {
         shown.push("… (the rest is left out)".into());

@@ -6,6 +6,8 @@
   terminals open them with ctrl+click, also where an address is cut or wrapped.
 - **`[text](url)` in Markdown is a link** if it is a web address. The address
   used to be dropped.
+- **Tabs are shown as spaces.** They used to be left out, which joined the words
+  around them.
 
 ## 1.0.0-rc.4 (2026-12-30)
 

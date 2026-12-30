@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::time::{Instant, SystemTime};
 
@@ -365,8 +366,9 @@ impl ViewScreen {
                 && let Some(err) = data::source_error(base)
             {
                 let text = format!("⚠ {}", self.redact.redact_str(&err));
+                let text = data::printable(&text);
                 frame.render_widget(
-                    Paragraph::new(text.as_str())
+                    Paragraph::new(text.as_ref())
                         .style(theme::token_style("warn"))
                         .wrap(Wrap { trim: false })
                         .block(Block::bordered().title(format!(" {source} "))),
@@ -400,6 +402,11 @@ impl ViewScreen {
                         {
                             *cell = text;
                         }
+                    }
+                }
+                for cell in display_rows.iter_mut().flatten() {
+                    if let Cow::Owned(text) = data::printable(cell) {
+                        *cell = text;
                     }
                 }
                 let names: Vec<String> = cols.iter().map(|c| self.redact.redact_str(c)).collect();
@@ -526,7 +533,11 @@ impl ViewScreen {
                 let value = data::resolve_from(from, &self.snapshot, selected);
                 let pairs = data::as_pairs(&self.redacted(&value)).into_iter();
                 let pairs: Vec<Vec<String>> = pairs
-                    .map(|(k, v)| vec![self.redact.redact_str(&k), v])
+                    .map(|(k, v)| [self.redact.redact_str(&k), v])
+                    .map(|pair| {
+                        pair.map(|text| data::printable(&text).into_owned())
+                            .to_vec()
+                    })
                     .collect();
                 let rows = pairs.iter().map(|pair| {
                     Row::new([
@@ -537,10 +548,11 @@ impl ViewScreen {
                 let table = Table::new(rows, columns::PAIRS)
                     .block(Block::bordered().title(format!(" {from} ")));
                 frame.render_widget(table, area);
-                columns::find_links_in_pairs(
+                columns::find_links_in_rows(
                     &mut self.links,
                     frame.buffer_mut(),
                     inner,
+                    &columns::PAIRS,
                     pairs.iter(),
                 );
             }
@@ -548,14 +560,15 @@ impl ViewScreen {
                 let value = data::resolve_from(from, &self.snapshot, selected);
                 let lines = data::as_lines(&self.redacted(&value));
                 let visible = area.height.saturating_sub(2) as usize;
-                let tail: Vec<_> = lines.iter().rev().take(visible).rev().cloned().collect();
+                let tail = lines.iter().rev().take(visible).rev();
+                let tail: Vec<_> = tail.map(|line| data::printable(line)).collect();
                 frame.render_widget(
                     Paragraph::new(tail.join("\n")).block(
                         Block::bordered().title(format!(" {from} ({} lines) ", lines.len())),
                     ),
                     area,
                 );
-                let shown = tail.iter().map(String::as_str);
+                let shown = tail.iter().map(AsRef::as_ref);
                 self.links.find_lines(frame.buffer_mut(), inner, shown);
             }
             Widget::Markdown { from, content } => {
@@ -583,8 +596,12 @@ impl ViewScreen {
                     (None, Some(c)) => c.clone(),
                     _ => String::new(),
                 };
+                // Every line takes at least one row, and there can be many more.
+                let lines = text.lines().take(usize::from(inner.height));
+                let text = lines.collect::<Vec<_>>().join("\n");
+                let text = data::printable(&text);
                 frame.render_widget(
-                    Paragraph::new(text.as_str())
+                    Paragraph::new(text.as_ref())
                         .wrap(Wrap { trim: false })
                         .block(Block::bordered()),
                     area,

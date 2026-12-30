@@ -7,12 +7,13 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, Paragraph};
 use serde_json::Value;
+use std::borrow::Cow;
 
 use super::output::{Body, OutputPanels, Panel};
 use super::tree::Tree;
 use super::{json, result};
 use crate::app::Nav;
-use crate::data::wrap;
+use crate::data::{self, wrap};
 use crate::links::Links;
 use crate::theme;
 
@@ -481,6 +482,7 @@ impl RunScreen {
         let mut area = area;
         if let Some((message, verdict)) = self.message() {
             let width = area.width.saturating_sub(2).max(1) as usize;
+            let message = data::printable(message).into_owned();
             let lines: Vec<String> = message.lines().flat_map(|l| wrap(l, width)).collect();
             // Leave at least half the pane to the output, if there is any.
             let height = match self.text().is_empty() {
@@ -491,7 +493,6 @@ impl RunScreen {
             let [top, rest] = parts.areas(area);
             let block = Block::bordered().title(format!(" {verdict} "));
             let inner = block.inner(top);
-            let message = message.to_string();
             let text = Paragraph::new(lines.join("\n")).block(block);
             frame.render_widget(text.style(theme::verdict_style(verdict)), top);
             self.links.find(frame.buffer_mut(), inner, &message);
@@ -515,6 +516,8 @@ impl RunScreen {
             Some(_) if shown.end < len => " (scrolled)",
             _ => "",
         };
+        let lines = text[shown.clone()].iter();
+        let lines: Vec<Cow<str>> = lines.map(|line| data::printable(line)).collect();
         let title = match self.shown() {
             Shown::Step(i) => {
                 let step = &self.steps[i];
@@ -530,19 +533,18 @@ impl RunScreen {
             // Printed JSON may be one very long line, so color little more than
             // what is visible: enough to tell whether a name or a text is cut.
             let len = area.width as usize + 200;
-            let cut = |line: &&str| line.chars().take(len).collect::<String>();
-            let lines = text[shown.clone()].iter();
-            let lines = lines.map(|line| json::colored(&cut(line)));
+            let cut = |line: &Cow<str>| line.chars().take(len).collect::<String>();
+            let lines = lines.iter().map(|line| json::colored(&cut(line)));
             Paragraph::new(lines.collect::<Vec<_>>())
         } else {
-            Paragraph::new(text[shown.clone()].join("\n"))
+            Paragraph::new(lines.join("\n"))
         };
         let block = Block::bordered().title(title);
         let inner = block.inner(area);
         frame.render_widget(paragraph.block(block), area);
         let mut links = Links::default();
-        let shown = text[shown].iter().map(AsRef::as_ref);
-        links.find_lines(frame.buffer_mut(), inner, shown);
+        let lines = lines.iter().map(AsRef::as_ref);
+        links.find_lines(frame.buffer_mut(), inner, lines);
         self.links.append(links);
         if self.scroll.is_some() {
             self.scroll = Some(position);

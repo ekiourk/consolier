@@ -7,7 +7,10 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Wrap};
 use serde_json::Value;
 
+use super::columns;
 use crate::app::Nav;
+use crate::data;
+use crate::links::Links;
 use crate::theme;
 
 /// Live options for a `choices_from` param.
@@ -51,7 +54,16 @@ pub struct FormScreen {
     /// Display-only masking: field values stay raw for submission, but a
     /// choice whose value is a known secret is shown masked.
     redact: Redactor,
+    /// Those of the last drawing.
+    pub links: Links,
 }
+
+/// The columns for names, values and errors.
+const COLUMNS: [Constraint; 3] = [
+    Constraint::Percentage(25),
+    Constraint::Fill(1),
+    Constraint::Percentage(20),
+];
 
 impl FormScreen {
     pub fn new(
@@ -88,6 +100,7 @@ impl FormScreen {
             state,
             error: None,
             redact: redact.clone(),
+            links: Links::default(),
         }
     }
 
@@ -207,7 +220,7 @@ impl FormScreen {
         .areas(frame.area());
 
         let selected_index = self.selected();
-        let rows: Vec<Row> = self
+        let texts: Vec<Vec<String>> = self
             .fields
             .iter()
             .enumerate()
@@ -234,38 +247,39 @@ impl FormScreen {
                 let error_text = self
                     .redact
                     .redact_str(f.error.as_deref().unwrap_or_default());
-                let mut row = Row::new([
-                    Cell::from(label).style(theme::title_style()),
-                    Cell::from(value),
-                    Cell::from(error_text).style(theme::token_style("fail")),
-                ]);
-                if f.error.is_some() {
-                    row = row.style(theme::token_style("fail"));
-                }
-                row
+                let texts = [label, value, error_text];
+                texts.map(|t| data::printable(&t).into_owned()).to_vec()
             })
             .collect();
-        let count = self.fields.len();
-        let table = Table::new(
-            rows,
-            [
-                Constraint::Percentage(25),
-                Constraint::Fill(1),
-                Constraint::Percentage(20),
-            ],
-        )
-        .row_highlight_style(theme::selected_style())
-        .block(Block::bordered().title(format!(
-            " {} — {} param(s){} ",
-            self.procedure.name,
-            count,
-            if self.procedure.destructive {
-                "  ⚠ destructive"
-            } else {
-                ""
+        let rows = self.fields.iter().zip(&texts).map(|(f, texts)| {
+            let row = Row::new([
+                Cell::from(texts[0].as_str()).style(theme::title_style()),
+                Cell::from(texts[1].as_str()),
+                Cell::from(texts[2].as_str()).style(theme::token_style("fail")),
+            ]);
+            match f.error {
+                Some(_) => row.style(theme::token_style("fail")),
+                None => row,
             }
-        )));
+        });
+        let count = self.fields.len();
+        let table = Table::new(rows, COLUMNS)
+            .row_highlight_style(theme::selected_style())
+            .block(Block::bordered().title(format!(
+                " {} — {} param(s){} ",
+                self.procedure.name,
+                count,
+                if self.procedure.destructive {
+                    "  ⚠ destructive"
+                } else {
+                    ""
+                }
+            )));
         frame.render_stateful_widget(table, main, &mut self.state);
+        self.links = Links::default();
+        let inner = Block::bordered().inner(main);
+        let shown = texts.iter().skip(self.state.offset());
+        columns::find_links_in_rows(&mut self.links, frame.buffer_mut(), inner, &COLUMNS, shown);
 
         let (doc_text, generated) = match self
             .fields
@@ -290,7 +304,7 @@ impl FormScreen {
             doc_text
         };
         frame.render_widget(
-            Paragraph::new(doc_text)
+            Paragraph::new(data::printable(&doc_text))
                 .wrap(Wrap { trim: false })
                 .block(Block::bordered()),
             doc,
