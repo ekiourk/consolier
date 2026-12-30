@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Web addresses on the screen are links.** They are underlined, and most
+  terminals open them with ctrl+click, also where an address is cut or wrapped.
+- **`[text](url)` in Markdown is a link** if it is a web address. The address
+  used to be dropped.
+
 ## 1.0.0-rc.4 (2026-12-30)
 
 Changes since 1.0.0-rc.3.

@@ -2,7 +2,11 @@
 
 use std::borrow::Cow;
 
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Constraint, Flex, Layout, Rect};
+
 use crate::data;
+use crate::links::Links;
 
 /// Between two columns, as ratatui draws them.
 const GAP: usize = 1;
@@ -66,6 +70,45 @@ pub fn cut(text: &str, width: u16) -> Cow<'_, str> {
     }
     shown.push('…');
     Cow::Owned(shown)
+}
+
+/// Tell where the addresses in a table lead: `rows` are drawn below its header,
+/// in columns of these widths.
+pub fn find_links<'a>(
+    links: &mut Links,
+    buffer: &Buffer,
+    table: Rect,
+    widths: &[u16],
+    rows: impl Iterator<Item = &'a Vec<String>>,
+) {
+    for (line, cells) in table.rows().skip(1).zip(rows) {
+        let mut x = line.x;
+        for (text, width) in cells.iter().zip(widths) {
+            let cell = Rect::new(x, line.y, *width, 1).intersection(line);
+            links.find(buffer, cell, text);
+            x = x.saturating_add(width + GAP as u16);
+        }
+    }
+}
+
+/// The columns of a table of names and values, which has no header.
+pub const PAIRS: [Constraint; 2] = [Constraint::Percentage(35), Constraint::Fill(1)];
+
+pub fn find_links_in_pairs<'a>(
+    links: &mut Links,
+    buffer: &Buffer,
+    table: Rect,
+    rows: impl Iterator<Item = &'a Vec<String>>,
+) {
+    for (line, pair) in table.rows().zip(rows) {
+        // As ratatui divides the row.
+        let columns = Layout::horizontal(PAIRS)
+            .flex(Flex::Start)
+            .spacing(GAP as u16);
+        for (text, cell) in pair.iter().zip(columns.split(line).iter()) {
+            links.find(buffer, *cell, text);
+        }
+    }
 }
 
 /// The width of the first line, and of the mark that there are more.

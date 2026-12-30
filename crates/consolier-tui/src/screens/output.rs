@@ -13,6 +13,7 @@ use super::markdown::Markdown;
 use super::run::Scroll;
 use super::tree::Tree;
 use crate::data;
+use crate::links::Links;
 use crate::theme;
 
 /// As many columns as stay readable side by side.
@@ -112,7 +113,7 @@ impl OutputPanels {
         self.panels.get_mut(self.focus)
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, links: &mut Links) {
         let heights = self.panels.iter().map(|p| match p.body {
             Body::Message(_) => Constraint::Length(4),
             Body::Gauge(_) => Constraint::Length(3),
@@ -122,7 +123,7 @@ impl OutputPanels {
         let several = self.has_several();
         for (i, (panel, area)) in self.panels.iter_mut().zip(areas.iter()).enumerate() {
             let focused = several && i == self.focus;
-            panel.render(frame, *area, focused);
+            panel.render(frame, *area, focused, links);
         }
     }
 }
@@ -142,7 +143,7 @@ impl Panel {
         }
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect, focused: bool) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, focused: bool, links: &mut Links) {
         let mut block = Block::bordered();
         if focused {
             block = block.border_style(Style::default().fg(theme::accent()));
@@ -161,29 +162,38 @@ impl Panel {
             }
             let height = lines.len() as u16;
             let facts = Paragraph::new(lines.join("\n")).style(theme::title_style());
-            frame.render_widget(facts, Rect { height, ..inner });
+            let facts_area = Rect { height, ..inner };
+            frame.render_widget(facts, facts_area);
+            links.find(frame.buffer_mut(), facts_area, &self.facts);
             block = block.padding(Padding::top(height));
         }
         let title = &self.title;
         let inner = block.inner(area);
         let visible = inner.height as usize;
         match &mut self.body {
-            Body::Message(text) => frame.render_widget(
-                Paragraph::new(text.as_str())
-                    .style(theme::token_style("warn"))
-                    .wrap(Wrap { trim: false })
-                    .block(block.title(format!(" {title} "))),
-                area,
-            ),
-            Body::Table(table) => table.render(frame, area, block, title),
-            Body::Tree(tree) => tree.render(frame, area, block.title(format!(" {title} "))),
+            Body::Message(text) => {
+                frame.render_widget(
+                    Paragraph::new(text.as_str())
+                        .style(theme::token_style("warn"))
+                        .wrap(Wrap { trim: false })
+                        .block(block.title(format!(" {title} "))),
+                    area,
+                );
+                links.find(frame.buffer_mut(), inner, text);
+            }
+            Body::Table(table) => table.render(frame, area, block, title, links),
+            Body::Tree(tree) => {
+                tree.render(frame, area, block.title(format!(" {title} ")), links);
+            }
             Body::Lines(lines, scroll) => {
                 let shown = scroll.window(lines.len(), visible);
                 let title = format!(" {title} ({} lines) ", lines.len());
                 frame.render_widget(
-                    Paragraph::new(lines[shown].join("\n")).block(block.title(title)),
+                    Paragraph::new(lines[shown.clone()].join("\n")).block(block.title(title)),
                     area,
                 );
+                let shown = lines[shown].iter().map(String::as_str);
+                links.find_lines(frame.buffer_mut(), inner, shown);
             }
             Body::Prose(text) => {
                 let width = inner.width.max(1) as usize;
@@ -198,12 +208,15 @@ impl Panel {
                     Paragraph::new(text.wrapped[shown].join("\n")).block(block.title(title)),
                     area,
                 );
+                links.find(frame.buffer_mut(), inner, &text.lines.join("\n"));
             }
             Body::Markdown(text, scroll) => {
                 let lines = text.lines(inner.width as usize);
                 let shown = scroll.window(lines.len(), visible);
                 let block = block.title(format!(" {title} "));
-                frame.render_widget(Paragraph::new(lines[shown].to_vec()).block(block), area);
+                let paragraph = Paragraph::new(lines[shown.clone()].to_vec());
+                frame.render_widget(paragraph.block(block), area);
+                text.find_links(shown, frame.buffer_mut(), inner, links);
             }
             Body::Gauge(percent) => frame.render_widget(
                 Gauge::default()
@@ -233,8 +246,16 @@ pub fn select(
 }
 
 impl TableBody {
-    fn render(&mut self, frame: &mut Frame, area: Rect, block: Block, title: &str) {
-        let room = block.inner(area).width;
+    fn render(
+        &mut self,
+        frame: &mut Frame,
+        area: Rect,
+        block: Block,
+        title: &str,
+        links: &mut Links,
+    ) {
+        let inner = block.inner(area);
+        let room = inner.width;
         let columns = &self.columns[..self.fitting(room)];
         let widths = columns::share(&self.widths[..columns.len()], room);
         let mut notes: Vec<String> = self.note.iter().map(|n| n.to_string()).collect();
@@ -265,8 +286,7 @@ impl TableBody {
             }))
         });
         let table = if pairs {
-            Table::new(rows, [Constraint::Percentage(35), Constraint::Fill(1)])
-                .block(block.title(format!(" {title} ")))
+            Table::new(rows, columns::PAIRS).block(block.title(format!(" {title} ")))
         } else {
             let names = columns.iter().zip(&widths);
             let header = names.map(|(name, width)| Cell::from(columns::cut(name, *width)));
@@ -276,6 +296,12 @@ impl TableBody {
         };
         let table = table.row_highlight_style(theme::selected_style());
         frame.render_stateful_widget(table, area, &mut self.state);
+        let shown = self.rows.iter().skip(self.state.offset());
+        if pairs {
+            columns::find_links_in_pairs(links, frame.buffer_mut(), inner, shown);
+        } else {
+            columns::find_links(links, frame.buffer_mut(), inner, &widths, shown);
+        }
     }
 
     /// How many columns fit side by side, at least one.

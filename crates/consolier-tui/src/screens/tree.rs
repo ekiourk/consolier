@@ -9,6 +9,7 @@ use serde_json::Value;
 use super::output::select;
 use super::run::Scroll;
 use crate::data;
+use crate::links::Links;
 use crate::theme;
 
 const MAX_LINES: usize = 20_000;
@@ -89,7 +90,8 @@ impl Tree {
         self.state.select(Some(selected));
     }
 
-    pub fn render(&mut self, frame: &mut Frame, area: Rect, block: Block) {
+    pub fn render(&mut self, frame: &mut Frame, area: Rect, block: Block, links: &mut Links) {
+        let inner = block.inner(area);
         let items = self.visible().into_iter().map(|i| {
             let Node {
                 depth,
@@ -108,6 +110,9 @@ impl Tree {
             .block(block)
             .highlight_style(theme::selected_style());
         frame.render_stateful_widget(list, area, &mut self.state);
+        let shown = self.visible().into_iter().skip(self.state.offset());
+        let texts = shown.map(|i| self.nodes[i].text.as_str());
+        links.find_lines(frame.buffer_mut(), inner, texts);
     }
 }
 

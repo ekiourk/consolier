@@ -13,6 +13,7 @@ use super::tree::Tree;
 use super::{json, result};
 use crate::app::Nav;
 use crate::data::wrap;
+use crate::links::Links;
 use crate::theme;
 
 /// The visible window of a scrollback: `scroll` is the index one past the
@@ -108,6 +109,7 @@ pub struct RunScreen {
     cancelled: bool,
     params: Value,
     redact: Redactor,
+    pub links: Links,
 }
 
 impl RunScreen {
@@ -147,6 +149,7 @@ impl RunScreen {
             cancelled: false,
             params,
             redact: redact.clone(),
+            links: Links::default(),
         }
     }
 
@@ -383,6 +386,7 @@ impl RunScreen {
 
     pub fn render(&mut self, frame: &mut Frame) {
         self.format_results();
+        self.links = Links::default();
         let [main, bar] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
         let [left, right] =
@@ -390,7 +394,7 @@ impl RunScreen {
 
         self.render_steps(frame, left);
         if self.shown() == Shown::Output {
-            self.panels.render(frame, right);
+            self.panels.render(frame, right, &mut self.links);
         } else {
             self.render_text(frame, right);
         }
@@ -486,8 +490,11 @@ impl RunScreen {
             let parts = Layout::vertical([Constraint::Length(height), Constraint::Fill(1)]);
             let [top, rest] = parts.areas(area);
             let block = Block::bordered().title(format!(" {verdict} "));
+            let inner = block.inner(top);
+            let message = message.to_string();
             let text = Paragraph::new(lines.join("\n")).block(block);
             frame.render_widget(text.style(theme::verdict_style(verdict)), top);
+            self.links.find(frame.buffer_mut(), inner, &message);
             if rest.is_empty() {
                 return;
             }
@@ -497,7 +504,7 @@ impl RunScreen {
             .formatted_step()
             .and_then(|i| self.steps[i].formatted.as_mut())
         {
-            panel.render(frame, area, false);
+            panel.render(frame, area, false, &mut self.links);
             return;
         }
         let text = self.text();
@@ -524,12 +531,19 @@ impl RunScreen {
             // what is visible: enough to tell whether a name or a text is cut.
             let len = area.width as usize + 200;
             let cut = |line: &&str| line.chars().take(len).collect::<String>();
-            let lines = text[shown].iter().map(|line| json::colored(&cut(line)));
+            let lines = text[shown.clone()].iter();
+            let lines = lines.map(|line| json::colored(&cut(line)));
             Paragraph::new(lines.collect::<Vec<_>>())
         } else {
-            Paragraph::new(text[shown].join("\n"))
+            Paragraph::new(text[shown.clone()].join("\n"))
         };
-        frame.render_widget(paragraph.block(Block::bordered().title(title)), area);
+        let block = Block::bordered().title(title);
+        let inner = block.inner(area);
+        frame.render_widget(paragraph.block(block), area);
+        let mut links = Links::default();
+        let shown = text[shown].iter().map(AsRef::as_ref);
+        links.find_lines(frame.buffer_mut(), inner, shown);
+        self.links.append(links);
         if self.scroll.is_some() {
             self.scroll = Some(position);
         }
