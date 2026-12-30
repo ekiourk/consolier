@@ -20,7 +20,8 @@ mkdir -p "$DIR"
 kind create cluster --name consolier-test --kubeconfig "$ADMIN" --wait 120s
 
 admin() { kubectl --kubeconfig "$ADMIN" --namespace shop "$@"; }
-admin apply -f "$SHOP"
+# Without a namespace: the shop's objects name their own, and there are two.
+kubectl --kubeconfig "$ADMIN" apply -f "$SHOP"
 admin wait deployment/web --for=condition=Available --timeout=120s
 admin wait pod -l app=worker --timeout=120s \
   --for=jsonpath='{.status.containerStatuses[0].state.waiting.reason}'=CrashLoopBackOff
