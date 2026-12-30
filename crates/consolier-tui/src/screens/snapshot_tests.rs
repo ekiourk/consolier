@@ -936,3 +936,41 @@ fn palette_needs_a_repeated_letter_to_occur_twice() {
     // "größe/löschen" has two ö, "größe/prüfen" only one.
     assert_eq!(palette_matches("öö"), ["löschen"]);
 }
+
+/// A view with one `markdown` widget, as `widget` describes it.
+fn markdown_view(widget: serde_json::Value) -> String {
+    let view: View = serde_json::from_value(json!({
+        "name": "Notes",
+        "sources": {"notes": {"exec": {"cmd": ["true"]}}},
+        "layout": {"widget": widget}
+    }))
+    .unwrap();
+    let mut screen = ViewScreen::new(view, &Redactor::new(vec!["hunter2".to_string()]));
+    let mut data = indexmap::IndexMap::new();
+    data.insert(
+        "notes".to_string(),
+        json!({"success": true, "stdout": "## Today\n- **one** hunter2\n"}),
+    );
+    screen.set_snapshot(data);
+    render(80, 24, |f| screen.render(f))
+}
+
+#[test]
+fn view_draws_markdown_written_in_the_deck() {
+    let shown = markdown_view(json!({"type": "markdown", "content": "# Hi\n1. `a`\n2. b"}));
+    assert!(shown.contains("│Hi "), "{shown}");
+    assert!(shown.contains("│  1. a "), "{shown}");
+}
+
+#[test]
+fn view_draws_markdown_from_a_source_with_secrets_masked() {
+    let shown = markdown_view(json!({"type": "markdown", "from": "notes"}));
+    assert!(shown.contains("│Today "), "{shown}");
+    assert!(shown.contains("│  • one ••• "), "{shown}");
+}
+
+#[test]
+fn view_shows_text_as_it_is() {
+    let shown = markdown_view(json!({"type": "text", "from": "notes"}));
+    assert!(shown.contains("│## Today "), "{shown}");
+}

@@ -80,6 +80,23 @@ pub fn title_style() -> Style {
     Style::default().fg(accent()).add_modifier(Modifier::BOLD)
 }
 
+pub fn json_name() -> Style {
+    Style::default().fg(accent())
+}
+
+pub fn json_text() -> Style {
+    Style::default().fg(Color::Green)
+}
+
+pub fn json_number() -> Style {
+    Style::default().fg(Color::Magenta)
+}
+
+/// `true`, `false` and `null`.
+pub fn json_word() -> Style {
+    Style::default().fg(Color::Blue)
+}
+
 /// Swaps the terminal's own text and background colors, which are readable
 /// together on a light and on a dark theme.
 pub fn selected_style() -> Style {

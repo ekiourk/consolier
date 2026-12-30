@@ -9,15 +9,16 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::widgets::{Block, Cell, Gauge, Paragraph, Row, Table, TableState, Wrap};
 use serde_json::Value;
 
+use super::markdown::Markdown;
 use crate::app::Nav;
 use crate::data;
 use crate::theme;
 
 /// How much of a tree is drawn.
 #[derive(Clone, Copy)]
-pub(crate) struct TreeLimits {
-    pub depth: usize,
-    pub lines: usize,
+struct TreeLimits {
+    depth: usize,
+    lines: usize,
 }
 
 /// A view shows only the first screenful.
@@ -28,7 +29,7 @@ const VIEW_TREE: TreeLimits = TreeLimits {
 
 /// JSON as an indented tree, arrays as `[i]`, up to the limits. Object keys
 /// are display text here, so they are masked like other drawn strings.
-pub(crate) fn tree_lines(
+fn tree_lines(
     value: &Value,
     depth: usize,
     limits: TreeLimits,
@@ -490,7 +491,19 @@ impl ViewScreen {
                     area,
                 );
             }
-            Widget::Text { from, content } | Widget::Markdown { from, content } => {
+            Widget::Markdown { from, content } => {
+                let mut text = match (from, content) {
+                    (Some(from), _) => {
+                        let value = data::resolve_from(from, &self.snapshot, selected);
+                        Markdown::from_value(&self.redacted(&value), &self.redact)
+                    }
+                    (None, content) => Markdown::new(content.as_deref().unwrap_or("")),
+                };
+                let block = Block::bordered();
+                let lines = text.lines(block.inner(area).width as usize).to_vec();
+                frame.render_widget(Paragraph::new(lines).block(block), area);
+            }
+            Widget::Text { from, content } => {
                 let text = match (from, content) {
                     (Some(from), _) => data::as_lines(&self.redacted(&data::resolve_from(
                         from,

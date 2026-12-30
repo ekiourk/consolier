@@ -8,7 +8,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, Paragraph};
 use serde_json::Value;
 
-use super::output::OutputPanels;
+use super::output::{Body, OutputPanels, Panel};
+use super::tree::Tree;
+use super::{json, result};
 use crate::app::Nav;
 use crate::data::wrap;
 use crate::theme;
@@ -73,6 +75,12 @@ struct StepRow {
     report: Option<StepReport>,
     /// The result as indented JSON, shown for steps that print nothing.
     result: Vec<String>,
+    /// The result drawn by its shape.
+    formatted: Option<Panel>,
+    /// `formatted` does not take the latest lines or report into account.
+    stale: bool,
+    /// Show the printed lines or JSON although there is a formatted result.
+    raw: bool,
 }
 
 /// What the right-hand pane shows.
@@ -121,6 +129,9 @@ impl RunScreen {
                 lines: Vec::new(),
                 report: None,
                 result: Vec::new(),
+                formatted: None,
+                stale: false,
+                raw: false,
             })
             .collect();
         RunScreen {
@@ -145,6 +156,7 @@ impl RunScreen {
             RunEvent::Output { step, line } => {
                 if let Some(row) = self.steps.get_mut(step) {
                     row.lines.push(self.output.len());
+                    row.stale = true;
                 }
                 self.output.push(line);
             }
@@ -154,6 +166,8 @@ impl RunScreen {
     }
 
     fn finish_step(&mut self, report: StepReport) {
+        let reading = matches!(self.scroll, Some(Scroll::Top | Scroll::At(_)))
+            && self.shown() == Shown::Step(report.index);
         let Some(row) = self.steps.get_mut(report.index) else {
             return;
         };
@@ -165,7 +179,25 @@ impl RunScreen {
             let lines = json.lines().map(|l| self.redact.redact_str(l));
             row.result = lines.collect();
         }
+        // Why it failed may only be in what the formatted result leaves out.
+        // And someone reading further up is not moved to something else.
+        row.raw = report.verdict.is_bad() || reading;
+        row.stale = true;
         row.report = Some(report);
+    }
+
+    /// Lines may still arrive after a step has finished, so what suits its
+    /// result is decided when needed.
+    fn format_results(&mut self) {
+        for row in self.steps.iter_mut().filter(|row| row.stale) {
+            let Some(report) = &row.report else {
+                continue;
+            };
+            row.stale = false;
+            let printed = row.lines.iter().map(|line| self.output[*line].as_str());
+            let printed: Vec<&str> = printed.collect();
+            row.formatted = result::panel(&row.name, row.kind, report, &printed, &self.redact);
+        }
     }
 
     pub fn finished(&self) -> bool {
@@ -201,8 +233,22 @@ impl RunScreen {
         }
         let with_result = report.steps.iter().rfind(|s| !s.result.is_null());
         match with_result {
-            Some(step) if self.output.is_empty() => Shown::Step(step.index),
+            Some(step) if self.all_formatted() => Shown::Step(step.index),
             _ => Shown::Log,
+        }
+    }
+
+    /// Whether nothing was printed that is not also shown formatted.
+    fn all_formatted(&self) -> bool {
+        let mut steps = self.steps.iter();
+        steps.all(|s| s.lines.is_empty() || s.formatted.is_some())
+    }
+
+    /// The step whose formatted result is on screen.
+    fn formatted_step(&self) -> Option<usize> {
+        match self.shown() {
+            Shown::Step(i) if self.steps[i].formatted.is_some() && !self.steps[i].raw => Some(i),
+            _ => None,
         }
     }
 
@@ -249,9 +295,36 @@ impl RunScreen {
         })
     }
 
+    /// The tree the keys go to, if one is on screen.
+    fn tree(&mut self) -> Option<&mut Tree> {
+        let panel = match self.formatted_step() {
+            Some(i) => self.steps[i].formatted.as_mut(),
+            None if self.shown() == Shown::Output => self.panels.focused(),
+            None => None,
+        };
+        match &mut panel?.body {
+            Body::Tree(tree) => Some(tree),
+            _ => None,
+        }
+    }
+
+    /// Whether the lines on screen are JSON.
+    fn is_json(&self) -> bool {
+        let Shown::Step(i) = self.shown() else {
+            return false;
+        };
+        // Printed lines have a formatted result only if they are JSON.
+        self.steps[i].lines.is_empty() || self.steps[i].formatted.is_some()
+    }
+
     fn scroll_by(&mut self, scroll: impl FnOnce(&mut Scroll, usize)) {
         if self.shown() == Shown::Output {
             self.panels.scroll(scroll);
+        } else if let Some(panel) = self
+            .formatted_step()
+            .and_then(|i| self.steps[i].formatted.as_mut())
+        {
+            panel.scroll(scroll);
         } else {
             let mut position = self.position();
             scroll(&mut position, self.text().len());
@@ -260,6 +333,7 @@ impl RunScreen {
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
+        self.format_results();
         let last = self.steps.len().checked_sub(1);
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
@@ -287,6 +361,20 @@ impl RunScreen {
                 Shown::Output => Shown::Log,
                 _ => self.overview(),
             }),
+            KeyCode::Enter => {
+                if let Some(tree) = self.tree() {
+                    tree.toggle();
+                }
+            }
+            KeyCode::Char('r') => {
+                if let Shown::Step(i) = self.shown()
+                    && self.steps[i].formatted.is_some()
+                {
+                    self.steps[i].raw = !self.steps[i].raw;
+                    // Also keeps this step on screen when the run finishes.
+                    self.show(Shown::Step(i));
+                }
+            }
             KeyCode::Tab if self.shown() == Shown::Output => self.panels.focus_next(),
             _ => {}
         }
@@ -294,6 +382,7 @@ impl RunScreen {
     }
 
     pub fn render(&mut self, frame: &mut Frame) {
+        self.format_results();
         let [main, bar] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
         let [left, right] =
@@ -315,6 +404,17 @@ impl RunScreen {
                 Shown::Output => "   o raw output",
                 _ => "   o output",
             });
+        }
+        if let Shown::Step(i) = self.shown()
+            && self.steps[i].formatted.is_some()
+        {
+            hints.push_str(match self.steps[i].raw {
+                true => "   r formatted",
+                false => "   r raw",
+            });
+        }
+        if self.tree().is_some() {
+            hints.push_str("   enter fold");
         }
         if self.shown() == Shown::Output && self.panels.has_several() {
             hints.push_str("   tab next panel");
@@ -393,6 +493,13 @@ impl RunScreen {
             }
             area = rest;
         }
+        if let Some(panel) = self
+            .formatted_step()
+            .and_then(|i| self.steps[i].formatted.as_mut())
+        {
+            panel.render(frame, area, false);
+            return;
+        }
         let text = self.text();
         let len = text.len();
         let mut position = self.position();
@@ -412,7 +519,16 @@ impl RunScreen {
             }
             _ => format!(" output ({len} lines){scrolled} "),
         };
-        let paragraph = Paragraph::new(text[shown].join("\n"));
+        let paragraph = if self.is_json() {
+            // Printed JSON may be one very long line, so color little more than
+            // what is visible: enough to tell whether a name or a text is cut.
+            let len = area.width as usize + 200;
+            let cut = |line: &&str| line.chars().take(len).collect::<String>();
+            let lines = text[shown].iter().map(|line| json::colored(&cut(line)));
+            Paragraph::new(lines.collect::<Vec<_>>())
+        } else {
+            Paragraph::new(text[shown].join("\n"))
+        };
         frame.render_widget(paragraph.block(Block::bordered().title(title)), area);
         if self.scroll.is_some() {
             self.scroll = Some(position);

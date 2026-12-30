@@ -71,6 +71,10 @@ tree, and row-aware `actions`.
   confirm}`. Pressing the key opens the procedure's form, prefilled from the
   selected row.
 
+`markdown` draws headings, lists, tables, code blocks, `code`, bold and links.
+As usual in Markdown, the lines of a paragraph are joined; use `text` to keep
+them as they are.
+
 ## Procedures
 
 ```yaml

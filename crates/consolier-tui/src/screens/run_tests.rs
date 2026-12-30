@@ -10,24 +10,29 @@ use super::run::RunScreen;
 use super::snapshot_tests::render;
 
 /// A run that finished with one report per step.
-struct Run {
-    screen: RunScreen,
+pub(super) struct Run {
+    pub(super) screen: RunScreen,
 }
 
 /// Verdict, message and result of one step.
-type Outcome<'a> = (Verdict, Option<&'a str>, Value);
+pub(super) type Outcome<'a> = (Verdict, Option<&'a str>, Value);
 
-fn ok(result: Value) -> Outcome<'static> {
+pub(super) fn ok(result: Value) -> Outcome<'static> {
     (Verdict::Ok, None, result)
 }
 
 impl Run {
     /// Steps get the printed `lines` (step index and text), then finish.
-    fn new(steps: Value, output: Value, lines: &[(usize, &str)], outcomes: &[Outcome]) -> Run {
+    pub(super) fn new(
+        steps: Value,
+        output: Value,
+        lines: &[(usize, &str)],
+        outcomes: &[Outcome],
+    ) -> Run {
         Self::masking(&[], steps, output, lines, outcomes)
     }
 
-    fn masking(
+    pub(super) fn masking(
         secrets: &[&str],
         steps: Value,
         output: Value,
@@ -67,7 +72,7 @@ impl Run {
         Run { screen }
     }
 
-    fn press(mut self, keys: &[KeyCode]) -> Run {
+    pub(super) fn press(mut self, keys: &[KeyCode]) -> Run {
         for key in keys {
             let _ = self.screen.on_key(KeyEvent::from(*key));
             // As in the event loop, every key is followed by a redraw.
@@ -76,13 +81,13 @@ impl Run {
         self
     }
 
-    fn shown(&mut self) -> String {
+    pub(super) fn shown(&mut self) -> String {
         render(100, 16, |f| self.screen.render(f))
     }
 }
 
 #[track_caller]
-fn assert_shows(run: &mut Run, wanted: &[&str]) {
+pub(super) fn assert_shows(run: &mut Run, wanted: &[&str]) {
     let shown = run.shown();
     for text in wanted {
         assert!(shown.contains(text), "{text:?} is missing:\n{shown}");

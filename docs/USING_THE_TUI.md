@@ -25,9 +25,12 @@ empty.
 as `HTTP 200` or `exit 0`) and how long it took. Output streams in on the
 right. When the run finishes, the right side shows the procedure's declared
 output, or the step that failed. ←/→ goes through the steps: each shows what it
-printed, or its result as JSON if it printed nothing. `o` switches between the
-declared output and everything that was printed. esc cancels a running
-procedure.
+printed, or its result if it printed nothing or only JSON. A result is drawn by
+its shape: a list of objects as a table, a flat object as key/value pairs,
+anything nested as a tree, where enter folds and unfolds the selected branch.
+`r` switches to the raw output and back; a failed step starts with the raw
+output. `o` switches between the declared output and everything that was
+printed. esc cancels a running procedure.
 
 **Run-all**: `a` on a section runs everything in it sequentially. It never
 aborts on failure and skips destructive procedures; `e` exports the report.
@@ -47,9 +50,9 @@ aborts on failure and skips destructive procedures; `e` exports the report.
 Views add: `jk` to move, enter or an action key on the selected row, `/` to
 filter, `s`/`S` to sort by column and direction, `r` to refresh.
 
-Runs add: `←→` (or `h`/`l`) to select a step, `o` for the declared or the raw
-output, `jk` to scroll, `g`/`G` for the top or the end, and tab to move between
-several output panels.
+Runs add: `←→` (or `h`/`l`) to select a step, `r` for its formatted or raw
+result, enter to fold a branch of a tree, `o` for the declared output or everything printed, `jk` to scroll,
+`g`/`G` for the top or the end, and tab to move between several output panels.
 
 ## The log drawer (F12)
 
