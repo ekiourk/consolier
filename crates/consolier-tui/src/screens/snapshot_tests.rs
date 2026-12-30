@@ -1240,3 +1240,45 @@ fn addresses_in_every_panel_of_a_view_are_links() {
     ];
     assert_eq!(links.collect::<Vec<_>>(), wanted, "{shown}");
 }
+
+#[test]
+fn key_bar_names_only_the_keys_that_still_do_what_it_says() {
+    let bar = |keys: &[&str]| {
+        let actions = keys.iter().map(|key| json!({"key": key, "run": "mine"}));
+        let view = json!({
+            "name": "Keys",
+            "sources": {"rows": {"exec": {"cmd": ["true"]}}},
+            "layout": {"widget": {"type": "table", "from": "rows", "columns": ["n"], "filter": true}},
+            "actions": actions.collect::<Vec<_>>(),
+        });
+        let view = serde_json::from_value(view).unwrap();
+        let mut screen = ViewScreen::new(view, &Redactor::default());
+        let rows = [("rows".to_string(), json!([{"n": 1}]))];
+        screen.set_snapshot(rows.into_iter().collect());
+        // The table is known after the first drawing.
+        render(100, 10, |f| screen.render(f));
+        let shown = render(100, 10, |f| screen.render(f));
+        shown.trim_end().lines().last().unwrap().trim().to_string()
+    };
+    let always = "esc back   jk move";
+    assert_eq!(
+        bar(&[]),
+        format!("{always}   r refresh   / filter   s/S sort")
+    );
+    assert_eq!(
+        bar(&["r"]),
+        format!("{always}   / filter   s/S sort   r mine")
+    );
+    assert_eq!(
+        bar(&["/"]),
+        format!("{always}   r refresh   s/S sort   / mine")
+    );
+    assert_eq!(
+        bar(&["s"]),
+        format!("{always}   r refresh   / filter   s mine")
+    );
+    assert_eq!(
+        bar(&["S"]),
+        format!("{always}   r refresh   / filter   s sort   S mine")
+    );
+}

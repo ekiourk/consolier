@@ -25,4 +25,4 @@ expression: "render(80, 24, |f| screen.render(f))"
 │                                              ││                              │
 │                                              ││                              │
 └──────────────────────────────────────────────┘└──────────────────────────────┘
- esc back   jk move   r refresh   r restart-unit
+ esc back   jk move   r restart-unit

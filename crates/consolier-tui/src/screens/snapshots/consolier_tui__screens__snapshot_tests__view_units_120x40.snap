@@ -41,4 +41,4 @@ expression: "render(120, 40, |f| screen.render(f))"
 │                                                                      ││                                              │
 │                                                                      ││                                              │
 └──────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────┘
- esc back   jk move   r refresh   / filter   s/S sort   r restart-unit
+ esc back   jk move   / filter   s/S sort   r restart-unit
