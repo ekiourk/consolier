@@ -2,8 +2,8 @@
 //! build the web book are embedded at compile time, so the help always
 //! matches the running version.
 //!
-//! Pages are parsed ONCE into styled lines and the viewport scrolls over the
-//! result. Styling state (code fences, table blocks) must never be computed
+//! Pages are parsed ONCE into styled lines, wrapped to the width of the pane,
+//! and the viewport scrolls over the result. Styling state (code fences, table blocks) must never be computed
 //! from the visible window: whatever opened a block may have scrolled away.
 
 use ratatui::Frame;
@@ -27,9 +27,20 @@ const PAGES: &[(&str, &str)] = &[
     ("Plugins", include_str!("../../../../docs/PLUGINS.md")),
 ];
 
+/// A line before wrapping: a heading, a whole paragraph or bullet, a table
+/// row or a line of code.
+struct Item {
+    line: Line<'static>,
+    /// Where wrapped lines start; `None` keeps the line as it is (code).
+    indent: Option<usize>,
+}
+
 pub struct HelpScreen {
     page: ListState,
-    rendered: Vec<Vec<Line<'static>>>,
+    parsed: Vec<Vec<Item>>,
+    /// The page drawn last, wrapped, and what it was wrapped for.
+    wrapped: Vec<Line<'static>>,
+    wrapped_for: Option<(usize, usize)>,
     scroll: Option<usize>,
 }
 
@@ -39,7 +50,9 @@ impl HelpScreen {
         page.select(Some(0));
         HelpScreen {
             page,
-            rendered: PAGES.iter().map(|(_, text)| render_page(text)).collect(),
+            parsed: PAGES.iter().map(|(_, text)| parse_page(text)).collect(),
+            wrapped: Vec::new(),
+            wrapped_for: None,
             scroll: Some(0),
         }
     }
@@ -49,7 +62,7 @@ impl HelpScreen {
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
-        let lines = self.rendered[self.page_index()].len();
+        let lines = self.wrapped.len();
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('?') | KeyCode::F(1) => {
                 return Nav::Back;
@@ -103,7 +116,12 @@ impl HelpScreen {
         );
 
         let idx = self.page_index();
-        let all = &self.rendered[idx];
+        let width = right.width.saturating_sub(2) as usize;
+        if self.wrapped_for != Some((idx, width)) {
+            self.wrapped = wrap_page(&self.parsed[idx], width);
+            self.wrapped_for = Some((idx, width));
+        }
+        let all = &self.wrapped;
         let visible = right.height.saturating_sub(2) as usize;
         let (start, end) = super::run::scroll_window(self.scroll, all.len(), visible);
         if let Some(s) = self.scroll.as_mut() {
@@ -122,8 +140,9 @@ impl HelpScreen {
     }
 }
 
-/// Parse one whole Markdown page into styled lines.
-fn render_page(text: &str) -> Vec<Line<'static>> {
+/// Parse one whole Markdown page. The lines of a paragraph or bullet become
+/// one item, so that they can be wrapped to any width.
+fn parse_page(text: &str) -> Vec<Item> {
     let mut out = Vec::new();
     let mut in_code = false;
     let mut lines = text.lines().peekable();
@@ -133,10 +152,10 @@ fn render_page(text: &str) -> Vec<Line<'static>> {
             continue;
         }
         if in_code {
-            out.push(Line::styled(
-                format!("  {raw}"),
-                theme::token_style("accent"),
-            ));
+            out.push(Item {
+                line: Line::styled(format!("  {raw}"), theme::token_style("accent")),
+                indent: None,
+            });
             continue;
         }
         if raw.trim_start().starts_with('|') {
@@ -150,34 +169,102 @@ fn render_page(text: &str) -> Vec<Line<'static>> {
             render_table(&block, &mut out);
             continue;
         }
-        if let Some(h) = raw.strip_prefix("# ") {
-            out.push(Line::styled(
-                h.to_string(),
-                theme::title_style().add_modifier(Modifier::UNDERLINED),
-            ));
-            continue;
+        let heading = theme::title_style();
+        let (line, indent) = if let Some(h) = raw.strip_prefix("# ") {
+            let style = heading.add_modifier(Modifier::UNDERLINED);
+            (Line::styled(h.to_string(), style), 0)
+        } else if let Some(h) = raw.strip_prefix("## ") {
+            (Line::styled(h.to_string(), heading), 0)
+        } else {
+            let (bullet, first) = match raw.strip_prefix("- ") {
+                Some(item) => (Some("  • "), item),
+                None => (None, raw),
+            };
+            let mut text = first.trim().to_string();
+            while !text.is_empty()
+                && let Some(more) = lines.next_if(|next| continues(next))
+            {
+                text.push(' ');
+                text.push_str(more.trim());
+            }
+            let mut spans = Vec::new();
+            if let Some(bullet) = bullet {
+                spans.push(Span::styled(bullet, Style::default().fg(theme::accent())));
+            }
+            spans.extend(inline_spans(&text));
+            (Line::from(spans), if bullet.is_some() { 4 } else { 0 })
+        };
+        out.push(Item {
+            line,
+            indent: Some(indent),
+        });
+    }
+    out
+}
+
+/// Whether a line belongs to the paragraph or bullet above it.
+fn continues(line: &str) -> bool {
+    let line = line.trim_start();
+    let starts_new = ["- ", "# ", "## ", "|", "```"];
+    !line.is_empty() && !starts_new.iter().any(|start| line.starts_with(start))
+}
+
+fn wrap_page(items: &[Item], width: usize) -> Vec<Line<'static>> {
+    items
+        .iter()
+        .flat_map(|item| wrap_item(item, width))
+        .collect()
+}
+
+/// Break an item at spaces, or inside a word that is wider than a line.
+fn wrap_item(item: &Item, width: usize) -> Vec<Line<'static>> {
+    let Some(indent) = item.indent.filter(|_| item.line.width() > width) else {
+        return vec![item.line.clone()];
+    };
+    // Leave at least a third of the pane to the text.
+    let indent = if indent * 3 > width * 2 { 0 } else { indent };
+    let chars: Vec<(char, Style)> = item
+        .line
+        .spans
+        .iter()
+        .flat_map(|span| span.content.chars().map(|c| (c, span.style)))
+        .collect();
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        let margin = if out.is_empty() { 0 } else { indent };
+        let mut end = start;
+        let mut used = margin;
+        while let Some((c, _)) = chars.get(end) {
+            used += Span::raw(c.to_string()).width();
+            if used > width {
+                break;
+            }
+            end += 1;
         }
-        if let Some(h) = raw.strip_prefix("## ") {
-            out.push(Line::styled(h.to_string(), theme::title_style()));
-            continue;
+        end = end.max(start + 1);
+        if end < chars.len() {
+            // `end` itself may be the space to break at.
+            let space = chars[start..=end].iter().rposition(|(c, _)| *c == ' ');
+            end = space.filter(|at| *at > 0).map_or(end, |at| start + at);
         }
-        if let Some(item) = raw.strip_prefix("- ") {
-            let mut spans = vec![Span::styled(
-                "  • ".to_string(),
-                Style::default().fg(theme::accent()),
-            )];
-            spans.extend(inline_spans(item));
-            out.push(Line::from(spans));
-            continue;
+        let mut spans = vec![Span::raw(" ".repeat(margin))];
+        for part in chars[start..end].chunk_by(|a, b| a.1 == b.1) {
+            let text: String = part.iter().map(|(c, _)| c).collect();
+            spans.push(Span::styled(text, part[0].1));
         }
-        out.push(Line::from(inline_spans(raw)));
+        out.push(Line::from(spans).style(item.line.style));
+        start = end;
+        while chars.get(start).is_some_and(|(c, _)| *c == ' ') {
+            start += 1;
+        }
     }
     out
 }
 
 /// A Markdown table block, rendered with aligned columns. The first row is
-/// the header; separator rows become a rule.
-fn render_table(rows: &[&str], out: &mut Vec<Line<'static>>) {
+/// the header; separator rows become a rule. The last column is wrapped.
+fn render_table(rows: &[&str], out: &mut Vec<Item>) {
     let parse = |row: &str| -> Vec<String> {
         row.trim()
             .trim_start_matches('|')
@@ -210,7 +297,10 @@ fn render_table(rows: &[&str], out: &mut Vec<Line<'static>>) {
     let mut header_done = false;
     for cells in &parsed {
         if is_separator(cells) {
-            out.push(Line::styled("─".repeat(total), theme::token_style("muted")));
+            out.push(Item {
+                line: Line::styled("─".repeat(total), theme::token_style("muted")),
+                indent: None,
+            });
             continue;
         }
         let mut spans = Vec::new();
@@ -232,7 +322,11 @@ fn render_table(rows: &[&str], out: &mut Vec<Line<'static>>) {
                 spans.push(Span::raw(" ".repeat(pad)));
             }
         }
-        out.push(Line::from(spans));
+        let before_last = widths.iter().take(cells.len().saturating_sub(1));
+        out.push(Item {
+            line: Line::from(spans),
+            indent: Some(before_last.map(|w| w + 2).sum()),
+        });
         header_done = true;
     }
 }
@@ -318,6 +412,73 @@ fn inline_spans(raw: &str) -> Vec<Span<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn render_page(text: &str) -> Vec<Line<'static>> {
+        wrap_page(&parse_page(text), 80)
+    }
+
+    fn wrapped(text: &str, width: usize) -> Vec<String> {
+        let page = wrap_page(&parse_page(text), width);
+        page.iter().map(text_of).collect()
+    }
+
+    #[test]
+    fn paragraph_is_joined_and_wrapped() {
+        // Breaking each line on its own would leave "two" alone on a line.
+        let page = wrapped("one two\nthree four\n\nfive\n", 9);
+        assert_eq!(page, ["one two", "three", "four", "", "five"]);
+    }
+
+    #[test]
+    fn wrapped_bullet_stays_indented() {
+        let page = wrapped("- one two\n  three\n- four\n", 12);
+        assert_eq!(page, ["  • one two", "    three", "  • four"]);
+    }
+
+    #[test]
+    fn last_table_column_is_wrapped_under_itself() {
+        let page = wrapped("| k | v |\n|---|---|\n| q | one two three |\n", 11);
+        assert_eq!(page[2..], ["q  one two", "   three"]);
+    }
+
+    #[test]
+    fn last_table_column_may_start_past_the_middle() {
+        let page = wrapped("| wide key | v |\n|---|---|\n| q | one two |\n", 15);
+        assert_eq!(page[2..], ["q         one", "          two"]);
+    }
+
+    #[test]
+    fn code_is_not_wrapped() {
+        let page = wrapped("```\na long line of code\n```\n", 8);
+        assert_eq!(page, ["  a long line of code"]);
+    }
+
+    #[test]
+    fn word_wider_than_the_pane_is_broken() {
+        assert_eq!(wrapped("abcdefgh\n", 3), ["abc", "def", "gh"]);
+    }
+
+    #[test]
+    fn markup_keeps_its_style_across_a_break() {
+        let page = wrap_page(&parse_page("**one\ntwo**\n"), 4);
+        let bold = |line: &Line| {
+            let mut text = line.spans.iter().filter(|s| !s.content.is_empty());
+            text.all(|s| s.style.add_modifier.contains(Modifier::BOLD))
+        };
+        assert_eq!((page.len(), page.iter().all(bold)), (2, true));
+    }
+
+    #[test]
+    fn everything_but_code_fits_an_80_column_terminal() {
+        for (name, text) in PAGES {
+            let items = parse_page(text);
+            for item in items.iter().filter(|item| item.indent.is_some()) {
+                for line in wrap_item(item, 58) {
+                    assert!(line.width() <= 58, "{name}: {}", text_of(&line));
+                }
+            }
+        }
+    }
 
     fn text_of(line: &Line) -> String {
         line.spans.iter().map(|s| s.content.as_ref()).collect()
