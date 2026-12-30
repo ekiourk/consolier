@@ -1,5 +1,5 @@
-# The clip at the top of the README. Make it with scripts/clip.sh.
-Output assets/orders.gif
+# The clip at the top of the README. Make it with scripts/pictures.sh orders.
+Output docs/images/orders.gif
 
 Set Shell bash
 Set FontFamily "DejaVu Sans Mono"

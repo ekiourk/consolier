@@ -17,7 +17,7 @@ one: the worker.
 3. Watch the queue get shorter, until all three checks are green.
 
 ![The orders screen with three red checks. The worker's logs are opened, the
-worker is restarted, and the checks turn green.](assets/orders.gif)
+worker is restarted, and the checks turn green.](docs/images/orders.gif)
 
 (Half a minute of waiting is cut out before the end.)
 
@@ -114,8 +114,6 @@ rendered three ways: as [a web book](https://ekiourk.github.io/consolier/),
 inside the app (press `?`), and as the generated man page. Start with
 [Quickstart](docs/QUICKSTART.md) and [Philosophy](docs/PHILOSOPHY.md).
 [CHANGELOG.md](CHANGELOG.md) lists what changed and what to do when upgrading.
-The [`decks/demo`](decks/demo) deck shows every widget, input type and outcome;
-`consolier demo` opens it. [`decks/orders`](decks/orders) is the story above.
-[`decks/kubernetes`](decks/kubernetes) follows one service in a cluster. The
-shipped [`decks/linux-host`](decks/linux-host) deck operates a plain Linux
-machine and doubles as the spec's conformance suite.
+The [Gallery](docs/GALLERY.md) shows the decks in [`decks/`](decks), which you can
+open or copy: the story above, a tour of every widget, a service in Kubernetes,
+and a Linux machine.

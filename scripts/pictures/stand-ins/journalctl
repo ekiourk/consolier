@@ -1,0 +1,10 @@
+#!/bin/sh
+# Answers for a made-up machine, for the picture of the linux-host deck.
+cat <<'END'
+Dec 30 01:12:40 web sshd[811]: listening on port 22
+Dec 30 02:00:01 web systemd[1]: Starting backup
+Dec 30 02:00:09 web backup[412]: disk is full
+Dec 30 02:00:09 web systemd[1]: backup failed
+Dec 30 06:25:02 web cron[702]: running logrotate
+Dec 30 08:41:17 web nginx[950]: reloaded
+END
