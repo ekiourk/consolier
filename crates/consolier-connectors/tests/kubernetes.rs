@@ -246,3 +246,16 @@ async fn logs_cut_short_are_a_failure() {
     let out = logs("logs-cut", "200 OK", 100, b"partial").await;
     assert_eq!(out["success"], false);
 }
+
+#[tokio::test]
+async fn unreachable_cluster_is_a_clear_failure() {
+    // Free the port again, so that nothing listens on it.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+
+    let result = call("unreachable", port, json!({"op": "list", "kind": "Pod"})).await;
+    assert_eq!(result["success"], false, "{result}");
+    let error = result["error"].as_str().unwrap();
+    assert!(error.contains("refused"), "{error}");
+}
