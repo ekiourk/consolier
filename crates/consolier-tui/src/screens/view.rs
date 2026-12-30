@@ -15,9 +15,9 @@ use crate::theme;
 
 /// How much of a tree is drawn.
 #[derive(Clone, Copy)]
-pub(crate) struct TreeLimits {
-    pub depth: usize,
-    pub lines: usize,
+struct TreeLimits {
+    depth: usize,
+    lines: usize,
 }
 
 /// A view shows only the first screenful.
@@ -28,7 +28,7 @@ const VIEW_TREE: TreeLimits = TreeLimits {
 
 /// JSON as an indented tree, arrays as `[i]`, up to the limits. Object keys
 /// are display text here, so they are masked like other drawn strings.
-pub(crate) fn tree_lines(
+fn tree_lines(
     value: &Value,
     depth: usize,
     limits: TreeLimits,

@@ -3,6 +3,7 @@ pub mod form;
 mod headless_only_tests;
 pub mod help;
 pub mod home;
+pub mod json;
 pub mod output;
 pub mod result;
 #[cfg(test)]
@@ -14,6 +15,9 @@ pub mod section_run;
 #[cfg(test)]
 mod snapshot_tests;
 pub mod spec;
+pub mod tree;
+#[cfg(test)]
+mod tree_tests;
 pub mod view;
 
 use ratatui::Frame;

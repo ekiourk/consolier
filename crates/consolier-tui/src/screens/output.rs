@@ -9,16 +9,9 @@ use ratatui::widgets::{Block, Cell, Gauge, Padding, Paragraph, Row, Table, Table
 use serde_json::Value;
 
 use super::run::Scroll;
-use super::view::{TreeLimits, tree_lines};
+use super::tree::Tree;
 use crate::data;
 use crate::theme;
-
-/// Unlike in a view, the whole tree can be scrolled through. The depth is
-/// more than parsed JSON can have.
-const TREE: TreeLimits = TreeLimits {
-    depth: 200,
-    lines: 20_000,
-};
 
 /// As many columns as stay readable side by side.
 const MAX_COLUMNS: usize = 8;
@@ -29,6 +22,7 @@ pub enum Body {
     /// Why there is nothing to show.
     Message(String),
     Table(TableBody),
+    Tree(Tree),
     Lines(Vec<String>, Scroll),
     Prose(Prose),
     Gauge(f64),
@@ -100,9 +94,13 @@ impl OutputPanels {
     }
 
     pub fn scroll(&mut self, scroll: impl FnOnce(&mut Scroll, usize)) {
-        if let Some(panel) = self.panels.get_mut(self.focus) {
+        if let Some(panel) = self.focused() {
             panel.scroll(scroll);
         }
+    }
+
+    pub fn focused(&mut self) -> Option<&mut Panel> {
+        self.panels.get_mut(self.focus)
     }
 
     pub fn render(&mut self, frame: &mut Frame, area: Rect) {
@@ -126,16 +124,10 @@ impl Panel {
             Body::Lines(lines, position) => scroll(position, lines.len()),
             Body::Prose(text) => scroll(&mut text.scroll, text.wrapped.len()),
             Body::Table(TableBody { rows, state, .. }) => {
-                // The same keys select a row; the table scrolls to it.
-                let mut position = Scroll::At(state.selected().unwrap_or(0));
-                scroll(&mut position, rows.len());
-                let last = rows.len().saturating_sub(1);
-                state.select(Some(match position {
-                    Scroll::At(row) => row.min(last),
-                    Scroll::Top => 0,
-                    Scroll::Tail => last,
-                }));
+                let selected = select(state.selected(), rows.len(), scroll);
+                state.select(Some(selected));
             }
+            Body::Tree(tree) => tree.scroll(scroll),
             Body::Message(_) | Body::Gauge(_) => {}
         }
     }
@@ -167,6 +159,7 @@ impl Panel {
                 area,
             ),
             Body::Table(table) => table.render(frame, area, block, title),
+            Body::Tree(tree) => tree.render(frame, area, block.title(format!(" {title} "))),
             Body::Lines(lines, scroll) => {
                 let shown = scroll.window(lines.len(), visible);
                 let title = format!(" {title} ({} lines) ", lines.len());
@@ -197,6 +190,22 @@ impl Panel {
                 area,
             ),
         }
+    }
+}
+
+/// The selected line after a scroll key; the pane scrolls to it.
+pub fn select(
+    selected: Option<usize>,
+    len: usize,
+    scroll: impl FnOnce(&mut Scroll, usize),
+) -> usize {
+    let mut position = Scroll::At(selected.unwrap_or(0));
+    scroll(&mut position, len);
+    let last = len.saturating_sub(1);
+    match position {
+        Scroll::At(line) => line.min(last),
+        Scroll::Top => 0,
+        Scroll::Tail => last,
     }
 }
 
@@ -275,13 +284,7 @@ impl Body {
     }
 
     pub fn tree(value: &Value, redact: &Redactor) -> Body {
-        let mut lines = Vec::new();
-        tree_lines(value, 0, TREE, &mut lines, redact);
-        if lines.len() > TREE.lines {
-            lines.truncate(TREE.lines);
-            lines.push("… (the rest is left out)".into());
-        }
-        Body::Lines(lines, Scroll::Top)
+        Body::Tree(Tree::new(value, redact))
     }
 
     pub fn prose(lines: Vec<String>) -> Body {
@@ -348,7 +351,7 @@ fn body(spec: &OutputSpec, report: &Report, redact: &Redactor) -> Result<Body, S
             data::as_number(&value).ok_or_else(|| format!("{} is not a number", spec.from))?,
         ),
         "tree" => match Body::tree(&value, redact) {
-            Body::Lines(lines, _) if lines.is_empty() => return Err(empty()),
+            Body::Tree(tree) if tree.is_empty() => return Err(empty()),
             tree => tree,
         },
         widget => {

@@ -1,7 +1,10 @@
 //! How the run screen shows step results of different shapes.
 
 use consolier_core::Verdict;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::KeyCode;
+use ratatui::style::Color;
 use serde_json::{Value, json};
 
 use super::run_tests::{Run, assert_shows, ok};
@@ -104,7 +107,7 @@ fn kubernetes_list_without_objects_says_so() {
 #[test]
 fn nested_object_is_a_tree() {
     let mut run = http(json!({"db": {"pool": {"used": 3}}}));
-    assert_shows(&mut run, &["│▸ db", "│  ▸ pool", "│    used: 3"]);
+    assert_shows(&mut run, &["│▾ db", "│  ▾ pool", "│    used: 3"]);
 }
 
 #[test]
@@ -228,4 +231,41 @@ fn secret_field_next_to_a_list_is_masked() {
     let shown = with_secret(json!({"hunter2": 1, "data": [{"a": 1}]}));
     assert!(shown.contains("•••: 1"), "{shown}");
     assert!(!shown.contains("hunter2"), "{shown}");
+}
+
+/// The color of the first cell of `text` on screen.
+fn color_of(run: &mut Run, text: &str) -> Color {
+    let mut terminal = Terminal::new(TestBackend::new(100, 16)).unwrap();
+    terminal.draw(|f| run.screen.render(f)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let symbols: Vec<&str> = buffer.content.iter().map(|cell| cell.symbol()).collect();
+    let wanted: Vec<String> = text.chars().map(String::from).collect();
+    let at = symbols.windows(wanted.len()).position(|w| w == wanted);
+    buffer.content[at.expect("not on screen")].fg
+}
+
+#[test]
+fn raw_json_of_a_result_is_colored() {
+    let mut run = http(json!({"color": "red"})).press(&[RAW]);
+    assert_eq!(color_of(&mut run, "\"red\""), Color::Green);
+}
+
+#[test]
+fn printed_json_is_colored() {
+    let run = exec(Verdict::Ok, r#"{"a":"red"}"#, json!({"a": "red"}), "");
+    assert_eq!(color_of(&mut run.press(&[RAW]), "\"red\""), Color::Green);
+}
+
+#[test]
+fn printed_text_is_not_colored() {
+    let mut run = exec(Verdict::Ok, r#"said "red""#, Value::Null, "");
+    assert_eq!(color_of(&mut run, "\"red\""), Color::Reset);
+}
+
+#[test]
+fn name_cut_off_at_the_edge_keeps_its_color() {
+    // The pane is 58 wide and the name takes columns 55 to 60.
+    let line = format!(r#"{{"a":"{}","last":1}}"#, "x".repeat(47));
+    let run = exec(Verdict::Ok, &line, json!({"a": "x", "last": 1}), "");
+    assert_eq!(color_of(&mut run.press(&[RAW]), "\"la│"), Color::Cyan);
 }

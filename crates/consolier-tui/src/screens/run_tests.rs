@@ -11,7 +11,7 @@ use super::snapshot_tests::render;
 
 /// A run that finished with one report per step.
 pub(super) struct Run {
-    screen: RunScreen,
+    pub(super) screen: RunScreen,
 }
 
 /// Verdict, message and result of one step.

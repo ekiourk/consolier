@@ -8,8 +8,9 @@
 - **Each step can be looked at on its own** with ←/→: what it printed, or its
   result. A result is drawn by its shape, such as a table for SQL rows or a
   list in an HTTP response, and so is JSON printed by a command. `r` shows the
-  raw output. The step list also says what each step found and how long it
-  took, such as `HTTP 200 · 2ms`.
+  raw output, with JSON in color. Branches of a tree can be folded with enter.
+  The step list also says what each step found and how long it took, such as
+  `HTTP 200 · 2ms`.
 - `validate` warns about an `output` widget that cannot be shown there, such as
   `chart`.
 - **`headless_only: true` leaves a procedure out of the TUI menu.** It is for

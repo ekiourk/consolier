@@ -8,8 +8,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, Paragraph};
 use serde_json::Value;
 
-use super::output::{OutputPanels, Panel};
-use super::result;
+use super::output::{Body, OutputPanels, Panel};
+use super::tree::Tree;
+use super::{json, result};
 use crate::app::Nav;
 use crate::data::wrap;
 use crate::theme;
@@ -274,6 +275,28 @@ impl RunScreen {
         })
     }
 
+    /// The tree the keys go to, if one is on screen.
+    fn tree(&mut self) -> Option<&mut Tree> {
+        let panel = match self.formatted_step() {
+            Some(i) => self.steps[i].formatted.as_mut(),
+            None if self.shown() == Shown::Output => self.panels.focused(),
+            None => None,
+        };
+        match &mut panel?.body {
+            Body::Tree(tree) => Some(tree),
+            _ => None,
+        }
+    }
+
+    /// Whether the lines on screen are JSON.
+    fn is_json(&self) -> bool {
+        let Shown::Step(i) = self.shown() else {
+            return false;
+        };
+        // Printed lines have a formatted result only if they are JSON.
+        self.steps[i].lines.is_empty() || self.steps[i].formatted.is_some()
+    }
+
     fn scroll_by(&mut self, scroll: impl FnOnce(&mut Scroll, usize)) {
         if self.shown() == Shown::Output {
             self.panels.scroll(scroll);
@@ -317,6 +340,11 @@ impl RunScreen {
                 Shown::Output => Shown::Log,
                 _ => self.overview(),
             }),
+            KeyCode::Enter => {
+                if let Some(tree) = self.tree() {
+                    tree.toggle();
+                }
+            }
             KeyCode::Char('r') => {
                 if let Shown::Step(i) = self.shown()
                     && self.steps[i].formatted.is_some()
@@ -362,6 +390,9 @@ impl RunScreen {
                 true => "   r formatted",
                 false => "   r raw",
             });
+        }
+        if self.tree().is_some() {
+            hints.push_str("   enter fold");
         }
         if self.shown() == Shown::Output && self.panels.has_several() {
             hints.push_str("   tab next panel");
@@ -466,7 +497,16 @@ impl RunScreen {
             }
             _ => format!(" output ({len} lines){scrolled} "),
         };
-        let paragraph = Paragraph::new(text[shown].join("\n"));
+        let paragraph = if self.is_json() {
+            // Printed JSON may be one very long line, so color little more than
+            // what is visible: enough to tell whether a name or a text is cut.
+            let len = area.width as usize + 200;
+            let cut = |line: &&str| line.chars().take(len).collect::<String>();
+            let lines = text[shown].iter().map(|line| json::colored(&cut(line)));
+            Paragraph::new(lines.collect::<Vec<_>>())
+        } else {
+            Paragraph::new(text[shown].join("\n"))
+        };
         frame.render_widget(paragraph.block(Block::bordered().title(title)), area);
         if self.scroll.is_some() {
             self.scroll = Some(position);
