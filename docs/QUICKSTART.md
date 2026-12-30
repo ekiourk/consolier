@@ -56,7 +56,7 @@ In the TUI: `↑↓`/`jk` move, `enter` opens, `ctrl+p` jumps anywhere,
 tables, `s`/`S` sorts, and the bottom bar lists the action keys.
 
 The same deck runs headless, with CI-ready exit codes (0 OK/WARN, 1 FAIL,
-2 ERROR):
+2 ERROR, 3 if everything was skipped):
 
 ```sh
 consolier run ping --deck mydeck --param host=example.com

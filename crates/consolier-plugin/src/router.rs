@@ -30,6 +30,10 @@ impl Connector for PluginRouter {
         "plugin"
     }
 
+    fn has_plugin(&self, name: &str) -> bool {
+        PluginManager::find_binary(name).is_some()
+    }
+
     async fn execute(&self, payload: Value, ctx: &CallCtx) -> Result<Value, ConnectorError> {
         let call: PluginCall =
             serde_json::from_value(payload).map_err(|e| ConnectorError::Failed(e.to_string()))?;

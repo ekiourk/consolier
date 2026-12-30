@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Before you upgrade
+
+- **`requires` is checked.** Only the plugins of a deck were; its `commands` and
+  `env`, and all that a procedure requires, were ignored. Now a deck that misses
+  something does not open or run, and says what it needs.
+- **A procedure that misses something is skipped**, with the reason, and
+  `consolier run` ends with exit code 3. It used to run and fail with 1 or 2, or
+  end with 0 if it is `warn_only`, such as `smart-summary` in the `linux-host`
+  deck.
+
+### New
+
+- **Running a whole section says why a procedure was skipped or failed**, in the
+  terminal interface and with `consolier run --section`.
 - **`consolier validate` warns about actions that never run**, as their key is
   `j`, `k`, `q` or `?`, is not a single character, or belongs to an earlier
   action of the same view.

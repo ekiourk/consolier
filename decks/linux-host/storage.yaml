@@ -24,7 +24,7 @@ procedures:
     output:
       - {widget: log, from: du}
   - name: smart-summary
-    doc: SMART health for a device (warn-only; smartctl may be absent).
+    doc: SMART health for a device (warn-only; skipped without smartctl).
     warn_only: true
     requires: {commands: [smartctl]}
     params:

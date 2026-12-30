@@ -20,7 +20,7 @@ pub enum Verdict {
 }
 
 impl Verdict {
-    fn severity(self) -> u8 {
+    pub(crate) fn severity(self) -> u8 {
         match self {
             Verdict::Skip => 0,
             Verdict::Ok => 1,
@@ -73,7 +73,8 @@ pub enum RunEvent {
         step: usize,
         line: String,
     },
-    /// Not sent for steps skipped because an earlier one failed.
+    /// Not sent for steps skipped because an earlier one failed, or after the
+    /// first if something that the procedure requires is missing.
     StepFinished(StepReport),
     Finished {
         verdict: Verdict,
@@ -95,6 +96,19 @@ fn send(events: &Option<tokio::sync::mpsc::UnboundedSender<RunEvent>>, ev: RunEv
     if let Some(tx) = events {
         let _ = tx.send(ev);
     }
+}
+
+/// Why the procedure cannot run on this machine, if so.
+fn unmet(registry: &Registry, procedure: &Procedure) -> Option<String> {
+    let requires = procedure.requires.as_ref()?;
+    let plugins = registry.get("plugin");
+    let missing = crate::missing_requirements(
+        &requires.commands,
+        &requires.env,
+        &requires.plugins,
+        |name| plugins.as_ref().is_some_and(|p| p.has_plugin(name)),
+    );
+    (!missing.is_empty()).then(|| format!("needs {}", missing.join("; ")))
 }
 
 /// Announce a finished step and add it to the report.
@@ -172,8 +186,18 @@ pub async fn run_procedure(
 
     let deadline = procedure.timeout.and_then(|t| after(t.0));
 
+    let why_not = unmet(registry, procedure);
     for (index, step) in procedure.steps.iter().enumerate() {
         let id = step.id.clone();
+        if let Some(why) = &why_not {
+            let report = StepReport::skipped(index, id, why);
+            // Said once; the others are only in the report.
+            match index {
+                0 => finish(&opts, &mut steps, report),
+                _ => steps.push(report),
+            }
+            continue;
+        }
         if abort.is_some() || opts.cancel.is_cancelled() {
             steps.push(StepReport::skipped(
                 index,
@@ -753,5 +777,61 @@ mod tests {
         )
         .await;
         assert_eq!(report.steps[0].result["probe"], "known");
+    }
+
+    /// Two steps after what the procedure requires.
+    async fn run_requiring(requires: Value) -> (Report, Vec<RunEvent>) {
+        let procedure: Procedure = serde_json::from_value(json!({
+            "name": "p",
+            "requires": requires,
+            "steps": [{"exec": {"cmd": ["true"]}}, {"exec": {"cmd": ["true"]}}]
+        }))
+        .unwrap();
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(OkExec));
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let opts = RunOptions {
+            profile: json!({}),
+            params: json!({}),
+            events: Some(events),
+            cancel: CancellationToken::new(),
+            redact: Redactor::default(),
+        };
+        let report = run_procedure(&registry, &deck(), &procedure, opts).await;
+        let events = std::iter::from_fn(|| received.try_recv().ok()).collect();
+        (report, events)
+    }
+
+    #[tokio::test]
+    async fn procedure_that_misses_something_is_skipped_and_says_why() {
+        let requires = json!({"commands": ["/nonexistent/tool"], "plugins": ["echo"]});
+        let (report, events) = run_requiring(requires).await;
+        assert_eq!(report.verdict, Verdict::Skip);
+        let why = "needs the command \"/nonexistent/tool\", which was not found; \
+                   the plugin \"echo\", which is not installed (`consolier plugin install echo`)";
+        let steps: Vec<_> = report.steps.iter().collect();
+        assert_eq!(steps.len(), 2);
+        for step in steps {
+            assert_eq!(
+                (step.verdict, step.message.as_deref()),
+                (Verdict::Skip, Some(why))
+            );
+        }
+        let started = |event: &RunEvent| matches!(event, RunEvent::StepStarted { .. });
+        assert!(!events.iter().any(started), "{events:?}");
+        // The command line prints the reason from this one, once.
+        let finished = |event: &&RunEvent| matches!(event, RunEvent::StepFinished(_));
+        assert_eq!(events.iter().filter(finished).count(), 1);
+        let end = RunEvent::Finished {
+            verdict: Verdict::Skip,
+        };
+        assert_eq!(format!("{:?}", events.last().unwrap()), format!("{end:?}"));
+    }
+
+    #[tokio::test]
+    async fn procedure_with_all_it_requires_runs() {
+        let tool = std::env::current_exe().unwrap();
+        let (report, _) = run_requiring(json!({"commands": [tool]})).await;
+        assert_eq!(report.verdict, Verdict::Ok);
     }
 }

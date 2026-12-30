@@ -52,7 +52,27 @@ pub fn exit_code(verdict: Verdict) -> u8 {
     }
 }
 
+impl Report {
+    /// Why the verdict is not OK, from the first of the steps that are worst.
+    pub fn reason(&self) -> Option<&str> {
+        if self.verdict == Verdict::Ok {
+            return None;
+        }
+        let worst = self.steps.iter().map(|s| s.verdict.severity()).max()?;
+        let mut worst_steps = self.steps.iter().filter(|s| s.verdict.severity() == worst);
+        worst_steps.find_map(|s| s.message.as_deref())
+    }
+}
+
 const RESULT_CAP: usize = 4000;
+
+/// What the steps say. Several that say the same say it once.
+fn messages(report: &Report) -> String {
+    let messages = report.steps.iter().filter_map(|s| s.message.as_deref());
+    let mut messages: Vec<&str> = messages.collect();
+    messages.dedup();
+    messages.join("; ")
+}
 
 /// Text for one Markdown table cell, which cannot contain a line break.
 fn table_cell(text: &str) -> String {
@@ -149,12 +169,7 @@ pub fn to_junit(section: &crate::section::SectionReport) -> String {
             xml_escape(&section.section),
             r.duration.as_secs_f64(),
         );
-        let detail = r
-            .steps
-            .iter()
-            .filter_map(|s| s.message.clone())
-            .collect::<Vec<_>>()
-            .join("; ");
+        let detail = messages(r);
         match r.verdict {
             Verdict::Fail | Verdict::Error => {
                 let _ = writeln!(out, ">");
@@ -188,12 +203,7 @@ pub fn section_to_markdown(section: &crate::section::SectionReport) -> String {
     let _ = writeln!(out, "| procedure | verdict | duration | notes |");
     let _ = writeln!(out, "|-----------|---------|----------|-------|");
     for r in &section.reports {
-        let notes = r
-            .steps
-            .iter()
-            .filter_map(|s| s.message.clone())
-            .collect::<Vec<_>>()
-            .join("; ");
+        let notes = messages(r);
         let _ = writeln!(
             out,
             "| {} | {} | {:.2}s | {} |",
@@ -229,4 +239,47 @@ pub fn save_history(report: &Report) -> std::io::Result<std::path::PathBuf> {
         serde_json::to_string_pretty(report)?.to_string() + "\n",
     )?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reason(verdict: Verdict, steps: &[(Verdict, Option<&str>)]) -> Option<String> {
+        let step = |(index, (verdict, message)): (usize, &(Verdict, Option<&str>))| StepReport {
+            verdict: *verdict,
+            message: message.map(String::from),
+            ..StepReport::skipped(index, None, "")
+        };
+        let report = Report {
+            procedure: "p".into(),
+            verdict,
+            steps: steps.iter().enumerate().map(step).collect(),
+            duration: Duration::ZERO,
+            params: Value::Null,
+        };
+        report.reason().map(String::from)
+    }
+
+    #[test]
+    fn reason_is_the_first_of_the_worst_steps() {
+        use Verdict::{Error, Fail, Ok, Skip, Warn};
+        let steps = [
+            (Skip, Some("when is false")),
+            (Warn, Some("slow")),
+            (Fail, Some("disk is full")),
+            (Skip, Some("previous step failed")),
+        ];
+        assert_eq!(reason(Fail, &steps).as_deref(), Some("disk is full"));
+        // The procedure is `warn_only`.
+        assert_eq!(reason(Warn, &steps).as_deref(), Some("disk is full"));
+        assert_eq!(reason(Warn, &steps[..2]).as_deref(), Some("slow"));
+        assert_eq!(reason(Skip, &steps[..1]).as_deref(), Some("when is false"));
+        let silent = [(Error, None), (Skip, Some("previous step failed"))];
+        assert_eq!(reason(Error, &silent), None);
+        assert_eq!(
+            reason(Ok, &[(Skip, Some("when is false")), (Ok, Some("fine"))]),
+            None
+        );
+    }
 }

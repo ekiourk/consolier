@@ -45,6 +45,10 @@ pub enum ConnectorError {
 #[async_trait::async_trait]
 pub trait Connector: Send + Sync {
     fn kind(&self) -> &'static str;
+    /// Whether the `plugin` connector can find this plugin.
+    fn has_plugin(&self, _name: &str) -> bool {
+        false
+    }
     async fn execute(
         &self,
         payload: serde_json::Value,
