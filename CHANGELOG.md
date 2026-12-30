@@ -17,6 +17,8 @@
 - **Table columns are as wide as their content needs**, so a long name is no
   longer cut while a short column has space to spare. A cell that is still cut
   ends in `…`.
+- **jq says when a value is missing**, and what to write where that may happen.
+  It used to say `cannot use null as iterable (array or object)`.
 - **Kubernetes errors say what went wrong**, such as `Connection refused`. They
   used to stop at `client error (Connect)`. A refusal by the server, such as
   `pods "web" not found`, is no longer shown twice.

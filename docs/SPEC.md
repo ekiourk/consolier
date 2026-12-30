@@ -137,6 +137,19 @@ The run context every jq/template sees: `{params, steps, profile, env}` plus
 `item` (in for_each) and `row` (in view actions). Templates are minijinja:
 `{{ params.unit }}`.
 
+jq differs from the usual one in one way: reading a field or the items of a
+value that is missing is an error, where the usual jq gives null for the field.
+That finds misspelled names. Where a value may really be missing, say so:
+
+| instead of | write |
+|---|---|
+| `.a.b` | `.a.b? // null`, or another default |
+| `.a[]` | `.a[]?` |
+
+A `?` alone gives nothing, not null: `{name, b: .a.b?}` drops the whole object
+when `.a` is missing. The jq half of a `from` binding is the exception: there,
+an error counts as no data.
+
 Verdicts: `OK WARN FAIL SKIP ERROR`; a failed step skips the rest;
 `run --section` never aborts and exports Markdown/JSON/JUnit.
 
