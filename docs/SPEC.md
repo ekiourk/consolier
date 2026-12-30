@@ -112,7 +112,9 @@ same field in `deck.yaml` refuses the whole deck instead. `consolier validate`
 does not look, so that CI can check a deck without having its tools.
 
 - `commands`: programs on the `PATH` or in `/usr/local/sbin`, `/usr/sbin` or
-  `/sbin`, where `sudo` finds them, or the path of one. They are not run.
+  `/sbin`, where `sudo` finds them, or the path of one. They are not run. A
+  relative path starts at the folder where consolier was started; the `cwd` and
+  `env` of a step do not count.
 - `env`: variables that are set and not empty.
 - `plugins`: installed ones.
 - `connections` (procedures only): names in the deck's `connections`. An unknown

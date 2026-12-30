@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 /// Where `sudo` finds commands that the PATH of a user often leaves out.
 const SBIN: [&str; 3] = ["/usr/local/sbin", "/usr/sbin", "/sbin"];
 
-/// What is missing, each such as `the command "smartctl", which is not
-/// installed`. Nothing is run, and no value of a variable is in the text.
+/// What is missing, each such as `the command "smartctl", which was not
+/// found`. Nothing is run, and no value of a variable is in the text.
 pub fn missing_requirements(
     commands: &[String],
     env: &[String],
@@ -15,7 +15,7 @@ pub fn missing_requirements(
     has_plugin: impl Fn(&str) -> bool,
 ) -> Vec<String> {
     // As for a command that runs without a PATH.
-    let path = std::env::var_os("PATH").unwrap_or_else(|| "/bin:/usr/bin".into());
+    let path = std::env::var_os("PATH").unwrap_or_else(|| "/usr/local/bin:/bin:/usr/bin".into());
     let dirs = std::env::split_paths(&path).chain(SBIN.map(PathBuf::from));
     let dirs: Vec<PathBuf> = dirs.collect();
     missing(
@@ -42,7 +42,7 @@ fn missing(
     };
     let has_value = |name: &str| var(OsStr::new(name)).is_some_and(|value| !value.is_empty());
     let commands = commands.iter().filter(|name| !has_command(name));
-    let commands = commands.map(|name| format!("the command {name:?}, which is not installed"));
+    let commands = commands.map(|name| format!("the command {name:?}, which was not found"));
     let env = env.iter().filter(|name| !has_value(name));
     let env = env.map(|name| format!("the variable {name:?}, which is not set"));
     let plugins = plugins.iter().filter(|name| !has_plugin(name));
@@ -135,7 +135,7 @@ mod tests {
         let machine = Machine::new("program");
         let folder = machine.0.join("bin/folder");
         for command in ["nothing", "notes", "folder", "", folder.to_str().unwrap()] {
-            let expected = format!("the command {command:?}, which is not installed");
+            let expected = format!("the command {command:?}, which was not found");
             assert_eq!(machine.missing(&[command], &[], &[]), [expected]);
         }
     }
@@ -157,8 +157,8 @@ mod tests {
     fn everything_missing_is_named_at_once() {
         let machine = Machine::new("all");
         let expected = [
-            "the command \"a\", which is not installed",
-            "the command \"b\", which is not installed",
+            "the command \"a\", which was not found",
+            "the command \"b\", which was not found",
             "the variable \"UNSET\", which is not set",
             "the plugin \"nope\", which is not installed (`consolier plugin install nope`)",
         ];

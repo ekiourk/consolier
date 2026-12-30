@@ -8,8 +8,9 @@
   `env`, and all that a procedure requires, were ignored. Now a deck that misses
   something does not open or run, and says what it needs.
 - **A procedure that misses something is skipped**, with the reason, and
-  `consolier run` ends with exit code 3. It used to run and fail with 2, or with
-  0 if it is `warn_only`, such as `smart-summary` in the `linux-host` deck.
+  `consolier run` ends with exit code 3. It used to run and fail with 1 or 2, or
+  end with 0 if it is `warn_only`, such as `smart-summary` in the `linux-host`
+  deck.
 
 ### New
 

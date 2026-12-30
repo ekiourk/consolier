@@ -454,7 +454,7 @@ fn table_says_when_columns_are_left_out() {
 
 #[test]
 fn skipped_run_says_why() {
-    let why = "needs the command \"smartctl\", which is not installed";
+    let why = "needs the command \"smartctl\", which was not found";
     let run = |output| {
         let steps = json!([{"id": "a", "exec": {"cmd": ["true"]}}]);
         let skipped = (Verdict::Skip, Some(why), Value::Null);

@@ -54,6 +54,14 @@ pub fn exit_code(verdict: Verdict) -> u8 {
 
 const RESULT_CAP: usize = 4000;
 
+/// What the steps say. Several that say the same say it once.
+fn messages(report: &Report) -> String {
+    let messages = report.steps.iter().filter_map(|s| s.message.as_deref());
+    let mut messages: Vec<&str> = messages.collect();
+    messages.dedup();
+    messages.join("; ")
+}
+
 /// Text for one Markdown table cell, which cannot contain a line break.
 fn table_cell(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
@@ -149,12 +157,7 @@ pub fn to_junit(section: &crate::section::SectionReport) -> String {
             xml_escape(&section.section),
             r.duration.as_secs_f64(),
         );
-        let detail = r
-            .steps
-            .iter()
-            .filter_map(|s| s.message.clone())
-            .collect::<Vec<_>>()
-            .join("; ");
+        let detail = messages(r);
         match r.verdict {
             Verdict::Fail | Verdict::Error => {
                 let _ = writeln!(out, ">");
@@ -188,12 +191,7 @@ pub fn section_to_markdown(section: &crate::section::SectionReport) -> String {
     let _ = writeln!(out, "| procedure | verdict | duration | notes |");
     let _ = writeln!(out, "|-----------|---------|----------|-------|");
     for r in &section.reports {
-        let notes = r
-            .steps
-            .iter()
-            .filter_map(|s| s.message.clone())
-            .collect::<Vec<_>>()
-            .join("; ");
+        let notes = messages(r);
         let _ = writeln!(
             out,
             "| {} | {} | {:.2}s | {} |",

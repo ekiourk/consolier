@@ -807,7 +807,7 @@ mod tests {
         let requires = json!({"commands": ["/nonexistent/tool"], "plugins": ["echo"]});
         let (report, events) = run_requiring(requires).await;
         assert_eq!(report.verdict, Verdict::Skip);
-        let why = "needs the command \"/nonexistent/tool\", which is not installed; \
+        let why = "needs the command \"/nonexistent/tool\", which was not found; \
                    the plugin \"echo\", which is not installed (`consolier plugin install echo`)";
         let steps: Vec<_> = report.steps.iter().collect();
         assert_eq!(steps.len(), 2);

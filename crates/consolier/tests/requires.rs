@@ -54,7 +54,7 @@ fn text(output: &Output) -> String {
 }
 
 const MISSING: &str = "{commands: [no-such-tool], env: [THERE, GONE], plugins: [nope]}";
-const NEEDS: &str = "needs the command \"no-such-tool\", which is not installed; the variable \
+const NEEDS: &str = "needs the command \"no-such-tool\", which was not found; the variable \
                      \"GONE\", which is not set; the plugin \"nope\", which is not installed \
                      (`consolier plugin install nope`)";
 
@@ -105,4 +105,31 @@ fn deck_with_all_it_requires_runs() {
         "{}",
         text(&output)
     );
+}
+
+#[test]
+fn reports_of_a_section_say_the_reason_once() {
+    let fixture = Fixture::new("reports", "{}", MISSING);
+    let section = fixture.0.join("s.yaml");
+    let text = std::fs::read_to_string(&section).unwrap();
+    let two_steps = text.replace("steps: [", "steps: [{exec: {cmd: [/bin/sh, -c, a]}}, ");
+    assert_ne!(two_steps, text);
+    std::fs::write(&section, two_steps).unwrap();
+    let (junit, markdown) = (fixture.0.join("r.xml"), fixture.0.join("r.md"));
+    let files = [junit.to_str().unwrap(), markdown.to_str().unwrap()];
+    fixture.consolier(&[
+        "run",
+        "--section",
+        "S",
+        "--junit",
+        files[0],
+        "--md",
+        files[1],
+    ]);
+    let junit = std::fs::read_to_string(junit).unwrap();
+    assert_eq!(junit.matches("no-such-tool").count(), 1, "{junit}");
+    let markdown = std::fs::read_to_string(markdown).unwrap();
+    // The table of the section comes before that of each procedure.
+    let (summary, _) = markdown.split_once("---\n\n").unwrap();
+    assert_eq!(summary.matches("no-such-tool").count(), 1, "{summary}");
 }
