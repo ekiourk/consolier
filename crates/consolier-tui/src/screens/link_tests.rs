@@ -395,3 +395,21 @@ fn link_far_outside_of_the_panel_does_not_appear_in_it() {
     let code = format!("```\n{} https://a.example/x\n```", "x".repeat(65_536));
     assert_eq!(links(&mut markdown(&code), 60, 5), []);
 }
+
+#[test]
+fn wrapped_text_of_a_run_opens_the_addresses_of_the_visible_lines() {
+    let steps = json!([{"id": "a", "exec": {"cmd": ["true"]}}]);
+    let panels = json!([{"widget": "text", "from": "a | .text"}]);
+    let lines: Vec<String> = (0..40).map(|n| format!("{LONG}/{n}")).collect();
+    let result = ok(json!({"text": lines.join("\n")}));
+    let run = Run::new(steps, panels, &[], &[result]);
+    let mut app = showing_run(run);
+    // Each address takes two lines, and four lines are visible.
+    let shown = |app: &mut App| addresses(app, 80, 7);
+    let to = |n: usize| format!("{LONG}/{n}");
+    assert_eq!(shown(&mut app), [to(0), to(0), to(1), to(1)]);
+    press(&mut app, "jj", 80, 7);
+    assert_eq!(shown(&mut app), [to(1), to(1), to(2), to(2)]);
+    press(&mut app, "G", 80, 7);
+    assert_eq!(shown(&mut app), [to(38), to(38), to(39), to(39)]);
+}

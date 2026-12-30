@@ -154,22 +154,38 @@ impl Link {
         let Some(address) = &self.address else {
             return;
         };
-        for x in self.start..self.end {
-            buffer[(x, self.y)].modifier |= Modifier::UNDERLINED;
+        // Each part with its own style; the terminal takes those with the same
+        // id as one link. The second cell of a wide character has no style.
+        let line = Rect::new(self.start, self.y, self.end - self.start, 1);
+        let mut parts: Vec<(Range<u16>, Style, String)> = Vec::new();
+        for (x, symbol) in symbols_in(buffer, line) {
+            let style = buffer[(x, self.y)].style();
+            match parts.last_mut() {
+                Some((_, same, text)) if *same == style => text.push_str(symbol),
+                last => {
+                    if let Some((columns, _, _)) = last {
+                        columns.end = x;
+                    }
+                    parts.push((x..self.end, style, symbol.to_string()));
+                }
+            }
         }
-        // The first cell draws the whole link, so that it is never drawn in
-        // part, and the other cells are left out. That all of them have a
-        // width makes them be drawn again once the link is gone.
-        for x in self.start + 1..self.end {
-            buffer[(x, self.y)].set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::MIN));
-        }
-        let text = &self.text;
-        let first = &mut buffer[(self.start, self.y)];
-        first.set_symbol(&format!(
-            "\x1b]8;id=url;{address}\x1b\\{text}\x1b]8;;\x1b\\"
-        ));
-        if let Some(width) = NonZeroU16::new(self.end - self.start) {
-            first.set_diff_option(CellDiffOption::ForcedWidth(width));
+        for (columns, _, text) in parts {
+            for x in columns.clone() {
+                let cell = &mut buffer[(x, self.y)];
+                cell.modifier |= Modifier::UNDERLINED;
+                // Makes it be drawn again once the link is gone.
+                cell.set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::MIN));
+            }
+            // The first cell draws the whole part, so that it is never drawn
+            // halfway. That it is wider makes the other cells be left out.
+            let first = &mut buffer[(columns.start, self.y)];
+            first.set_symbol(&format!(
+                "\x1b]8;id=url;{address}\x1b\\{text}\x1b]8;;\x1b\\"
+            ));
+            if let Some(width) = NonZeroU16::new(columns.end - columns.start) {
+                first.set_diff_option(CellDiffOption::ForcedWidth(width));
+            }
         }
     }
 }
@@ -271,7 +287,10 @@ fn pieces(
         pieces.push((row, columns(next, start..end)));
         rest = &rest[length..];
         if rest.is_empty() {
-            return Some(pieces);
+            // Not if the one on the screen is longer.
+            let after = next[end..].iter().map(|(_, s)| *s);
+            let mut after = after.take_while(|s| in_address(s));
+            return after.all(ends_word).then_some(pieces);
         }
     }
 }
@@ -351,10 +370,7 @@ fn may_go_on(after: &[&str]) -> bool {
         return false;
     };
     let next = after.get(1);
-    let word_follows = || {
-        let punctuation = |s: &str| matches!(s, "." | "," | ";" | ":" | "!" | "?" | ")" | "]");
-        next.is_some_and(|s| in_address(s) && !punctuation(s))
-    };
+    let word_follows = || next.is_some_and(|s| in_address(s) && !ends_word(s));
     match first {
         // The mark of a cut text, a masked secret, and the edge of a panel.
         '…' | '•' | '\u{2500}'..='\u{259f}' => true,
@@ -388,21 +404,31 @@ fn start_of_address(word: &[&str]) -> Option<usize> {
 /// Punctuation at the end belongs to the text around the address, and so does
 /// a closing bracket that is not opened in it.
 fn length_without_punctuation(address: &[&str]) -> usize {
+    // How many more brackets are closed than opened.
+    let extra = |open, close| {
+        let count = |symbol| address.iter().filter(|s| **s == symbol).count();
+        count(close).saturating_sub(count(open))
+    };
+    let (mut round, mut square) = (extra("(", ")"), extra("[", "]"));
     let mut length = address.len();
     while length > 0 {
-        let count = |symbol| address[..length].iter().filter(|s| **s == symbol).count();
-        let extra = match address[length - 1] {
-            "." | "," | ";" | ":" | "!" | "?" => true,
-            ")" => count(")") > count("("),
-            "]" => count("]") > count("["),
-            _ => false,
-        };
-        if !extra {
-            break;
+        match address[length - 1] {
+            ")" if round > 0 => round -= 1,
+            "]" if square > 0 => square -= 1,
+            symbol if is_punctuation(symbol) => {}
+            _ => break,
         }
         length -= 1;
     }
     length
+}
+
+fn ends_word(symbol: &str) -> bool {
+    is_punctuation(symbol) || matches!(symbol, ")" | "]")
+}
+
+fn is_punctuation(symbol: &str) -> bool {
+    matches!(symbol, "." | "," | ";" | ":" | "!" | "?")
 }
 
 /// A link may only contain ASCII; other characters are percent-encoded.
@@ -590,6 +616,29 @@ mod tests {
     fn link_that_stays_is_not_drawn_again() {
         let same = || screen(&["https://a.example/x   "]);
         assert_eq!(same().diff(&same()), []);
+    }
+
+    #[test]
+    fn thousands_of_brackets_after_an_address_do_not_take_long() {
+        let line = format!("https://a.example/{}", ")".repeat(50_000));
+        let started = std::time::Instant::now();
+        let found = addresses_in(&line);
+        assert_eq!(found, [(0..18, "https://a.example/".to_string())]);
+        // Much longer, if every bracket is compared with all others.
+        assert!(started.elapsed().as_secs() < 5);
+    }
+
+    #[test]
+    fn each_part_of_a_link_keeps_its_style() {
+        let mut buffer = Buffer::with_lines(["plain bold  "]);
+        buffer.set_style(Rect::new(6, 0, 4, 1), Modifier::BOLD);
+        let mut marks = Links::default();
+        marks.add(&buffer, buffer.area, &(0..10), "https://a.example");
+        marks.mark(&mut buffer);
+        let to = || "https://a.example".to_string();
+        let wanted = [(to(), "plain ".to_string()), (to(), "bold".to_string())];
+        assert_eq!(links(&buffer), wanted);
+        assert!(buffer[(6, 0)].modifier.contains(Modifier::BOLD));
     }
 
     #[test]

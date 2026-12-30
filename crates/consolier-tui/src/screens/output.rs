@@ -56,8 +56,8 @@ pub struct TableBody {
 /// Text whose long lines are wrapped.
 pub struct Prose {
     lines: Vec<String>,
-    /// `lines` wrapped to `width`.
-    wrapped: Vec<String>,
+    /// `lines` wrapped to `width`, and which line each one is from.
+    wrapped: Vec<(usize, String)>,
     width: usize,
     scroll: Scroll,
 }
@@ -200,16 +200,27 @@ impl Panel {
                 let width = inner.width.max(1) as usize;
                 if text.width != width {
                     text.width = width;
-                    let lines = text.lines.iter();
-                    text.wrapped = lines.flat_map(|l| data::wrap(l, width)).collect();
+                    let lines = text.lines.iter().enumerate();
+                    let wrap = |(i, l): (usize, &String)| {
+                        data::wrap(l, width).into_iter().map(move |l| (i, l))
+                    };
+                    text.wrapped = lines.flat_map(wrap).collect();
                 }
                 let shown = text.scroll.window(text.wrapped.len(), visible);
                 let title = format!(" {title} ");
+                let (from, shown): (Vec<usize>, Vec<&str>) = text.wrapped[shown]
+                    .iter()
+                    .map(|(from, line)| (*from, line.as_str()))
+                    .unzip();
                 frame.render_widget(
-                    Paragraph::new(text.wrapped[shown].join("\n")).block(block.title(title)),
+                    Paragraph::new(shown.join("\n")).block(block.title(title)),
                     area,
                 );
-                links.find(frame.buffer_mut(), inner, &text.lines.join("\n"));
+                if let (Some(first), Some(last)) = (from.first(), from.last()) {
+                    // There can be many more lines than these.
+                    let whole = text.lines[*first..=*last].join("\n");
+                    links.find(frame.buffer_mut(), inner, &whole);
+                }
             }
             Body::Markdown(text, scroll) => {
                 let lines = text.lines(inner.width as usize);
