@@ -20,6 +20,16 @@ RWRdK3kFAxrzQXq9OTTXSqw6if1IJ9HW2BXdKONDdTpPiWM3yX3nL30R
 
 Or from source: `cargo install --path crates/consolier` (Rust ≥ 1.88).
 
+## Take the tour
+
+```sh
+consolier demo
+```
+
+It opens a deck with made-up data: dashboards, forms, and every way a run can
+end. Nothing on your computer is changed, and no network is needed. To read or
+edit its YAML, make a copy: `consolier deck new tour --template demo`.
+
 ## Your first deck
 
 ```sh
@@ -40,7 +50,7 @@ consolier run ping --deck mydeck --param host=example.com
 consolier run --section Welcome --deck mydeck --junit report.xml
 ```
 
-## The full demo
+## A deck for a real machine
 
 `consolier deck new host --template linux-host` scaffolds the complete
 dogfood deck: systemd units with restart/stop/log actions, disks, network

@@ -1,0 +1,88 @@
+section: Outcomes
+doc: How runs can end. Some of these fail on purpose. Press a to run them all.
+procedures:
+  - name: all-good
+    doc: Every check passes.
+    steps:
+      - id: stock
+        exec: {cmd: [echo, '{"left": 14}']}
+      - assert: '.steps.stock.json.left > 0'
+        fail: sold out
+      - id: extra
+        doc: Skipped, because its condition is not met.
+        when: '.steps.stock.json.left > 100'
+        exec: {cmd: [echo, too much stock]}
+
+  - name: warning
+    doc: A check that is allowed to fail only warns.
+    steps:
+      - id: disk
+        exec: {cmd: [echo, '{"used_percent": 91}']}
+      - assert: '.steps.disk.json.used_percent < 90'
+        fail: "the disk is {{ steps.disk.json.used_percent }}% full"
+        warn_only: true
+
+  - name: failure
+    doc: A failed step stops the run. The reason is shown first.
+    steps:
+      - id: queue
+        exec: {cmd: [echo, '{"waiting": 512, "limit": 100}']}
+        assert: '.steps.queue.json | .waiting < .limit'
+        fail: "{{ steps.queue.json.waiting }} orders are waiting, more than {{ steps.queue.json.limit }}"
+      - id: notify
+        doc: Never runs.
+        exec: {cmd: [echo, all orders are on their way]}
+
+  - name: broken-check
+    doc: ERROR means that the check itself is broken, not what it checks.
+    steps:
+      - id: count
+        exec: {cmd: [echo, not a number]}
+      - assert: '.steps.count.stdout | tonumber > 3'
+
+  - name: only-in-production
+    doc: Skipped, because its condition is not met here.
+    steps:
+      - id: certificates
+        when: '.env.ACME_ENV == "production"'
+        exec: {cmd: [echo, all certificates are valid]}
+
+  - name: too-slow
+    doc: A step that takes longer than its limit is stopped, which is an ERROR too.
+    steps:
+      - id: backup
+        exec: {cmd: [sleep, "30"]}
+        timeout: 1s
+
+  - name: retry
+    doc: Tries again until the shop answers, which takes up to three seconds.
+    steps:
+      - id: shop
+        exec: {cmd: [sh, -c, 'if [ $(( $(date +%s) % 4 )) -ge 2 ]; then echo ready; else echo starting; fi']}
+        retry: {attempts: 8, every: 500ms}
+        until: '.stdout | test("ready")'
+
+  - name: for-each
+    doc: Runs one step for every item of a list.
+    steps:
+      - id: services
+        exec: {cmd: [echo, '["web", "cart", "search"]']}
+      - id: ping
+        for_each: '.steps.services.json[]'
+        exec: {cmd: [echo, "{{ item }} answers"]}
+
+  - name: restart-service
+    doc: Asks before it runs, as it is marked destructive. It only prints text.
+    destructive: true
+    params:
+      - {name: service, type: string, required: true, pattern: "^[a-z]+$", doc: name of the service}
+    steps:
+      - id: restart
+        exec: {cmd: [echo, "pretending to restart {{ params.service }}"]}
+
+  - name: nightly-check
+    doc: Meant for cron or CI, so the menu leaves it out. The palette (ctrl+p) lists it.
+    headless_only: true
+    steps:
+      - id: backup
+        exec: {cmd: [echo, the backup is 3 hours old]}

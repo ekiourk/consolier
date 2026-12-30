@@ -2,7 +2,8 @@
 
 `consolier --deck DIR` opens the deck's home screen. The hint bar at the
 bottom of each screen lists the keys that work there, so everything below is
-also discoverable as you go.
+also discoverable as you go. To try it all without a deck of your own, run
+`consolier demo`.
 
 ## Screens
 

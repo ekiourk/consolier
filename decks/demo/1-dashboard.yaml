@@ -1,0 +1,123 @@
+section: Dashboard
+doc: Views show live data. Each source here is a command that prints made-up JSON.
+views:
+  - name: Services
+    doc: "Move with jk and see the details follow. / filters, s sorts, l and x act on the selected row."
+    refresh: 10s
+    sources:
+      services:
+        exec:
+          cmd:
+            - echo
+            - >-
+              [{"name":"web","state":"running","version":"2.4.1","restarts":0,"team":"storefront"},
+              {"name":"cart","state":"running","version":"1.9.0","restarts":1,"team":"storefront"},
+              {"name":"payments","state":"degraded","version":"3.2.7","restarts":4,"team":"billing"},
+              {"name":"search","state":"running","version":"0.8.3","restarts":0,"team":"discovery"},
+              {"name":"mailer","state":"stopped","version":"1.1.2","restarts":9,"team":"billing"}]
+      events:
+        exec:
+          cmd:
+            - sh
+            - -c
+            - |
+              echo "09:12:04 INFO  web       deployed version 2.4.1"
+              echo "09:14:37 INFO  cart      restarted"
+              echo "09:20:11 WARN  payments  answers take longer than 2s"
+              echo "09:21:50 ERROR mailer    cannot reach the mail server"
+              echo "09:22:02 WARN  mailer    stopped after 9 restarts"
+    layout:
+      direction: vertical
+      children:
+        - size: "3"
+          direction: horizontal
+          children:
+            - widget: {type: status, assert: '.services.json | any(.name == "web" and .state == "running")', label: shop is open}
+            - widget: {type: status, assert: '.services.json | all(.state != "degraded")', label: nothing degraded, warn_only: true}
+            - widget: {type: status, assert: '.services.json | all(.state != "stopped")', label: nothing stopped}
+        - direction: horizontal
+          children:
+            - size: "60%"
+              widget:
+                type: table
+                from: 'services | .json'
+                columns: [name, state, version, restarts]
+                filter: true
+                sort: name
+                highlight: {when: '.state != "running"', style: warn}
+            - widget: {type: keyvalue, from: 'services | .json[$selected]'}
+        - size: "7"
+          widget: {type: log, from: events}
+    actions:
+      - {key: l, run: service-logs, params: {service: "{{ row.name }}"}}
+      - {key: x, run: restart-service, params: {service: "{{ row.name }}"}, confirm: true}
+
+  - name: Metrics
+    doc: Numbers that move. Leave it open for a minute and watch the charts fill.
+    refresh: 1s
+    sources:
+      now:
+        exec:
+          cmd:
+            - sh
+            - -c
+            - |
+              awk -v t="$(date +%S)" 'BEGIN {
+                a = t / 60 * 2 * 3.14159
+                printf "{\"cpu\": %.1f, \"memory\": %.1f, \"orders\": %d, \"latency\": %.1f}\n",
+                  45 + 35 * sin(a), 62 + 6 * cos(a), 120 + 80 * sin(2 * a), 180 + 90 * cos(3 * a)
+              }'
+    layout:
+      direction: vertical
+      children:
+        - size: "3"
+          direction: horizontal
+          children:
+            - widget: {type: gauge, from: 'now | .json.cpu', label: CPU}
+            - widget: {type: gauge, from: 'now | .json.memory'}
+        - size: "6"
+          widget: {type: sparkline, from: 'now | .json.orders', history: 120}
+        - widget: {type: chart, from: 'now | .json.latency', history: 60}
+
+  - name: Orders
+    doc: The same data in tabs. Switch with tab.
+    sources:
+      orders:
+        exec:
+          cmd:
+            - echo
+            - >-
+              [{"id":1041,"customer":"Ada","total":59.9,"items":[{"sku":"MUG-1","count":2},{"sku":"TEE-M","count":1}]},
+              {"id":1042,"customer":"Linus","total":12.5,"items":[{"sku":"PIN-7","count":5}]},
+              {"id":1043,"customer":"Grace","total":240.0,"items":[{"sku":"LAMP-3","count":3}]}]
+    layout:
+      widget:
+        type: tabs
+        tabs:
+          - name: Table
+            layout:
+              widget: {type: table, from: 'orders | .json', columns: [id, customer, total]}
+          - name: Tree
+            layout:
+              widget: {type: tree, from: 'orders | .json'}
+          - name: Text
+            layout:
+              widget: {type: text, from: 'orders | .json[] | "\(.customer) spent \(.total)"'}
+          - name: Notes
+            layout:
+              widget:
+                type: markdown
+                content: |
+                  # How this view is made
+                  One source feeds **all four tabs**. Each widget picks what it
+                  needs with a `jq` expression:
+
+                  | tab | what it takes |
+                  |-----|---------------|
+                  | Table | three of the columns |
+                  | Tree | everything, also the ordered items |
+                  | Text | a sentence for each order |
+
+                  1. Copy this deck: `consolier deck new mydeck --template demo`
+                  2. Change `1-dashboard.yaml`
+                  3. Check it: `consolier validate --deck mydeck`

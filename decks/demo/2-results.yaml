@@ -1,0 +1,92 @@
+section: Results
+doc: What a run shows when it finishes. Use ←/→ to go through the steps.
+procedures:
+  - name: shapes
+    doc: |
+      One step for each kind of result. Go through them with ←/→.
+      r switches between the formatted and the raw output, enter folds a tree.
+    steps:
+      - id: table
+        doc: A list of objects is a table.
+        exec:
+          cmd:
+            - echo
+            - >-
+              [{"id":1,"name":"MUG-1","stock":{"berlin":14,"lisbon":3},"price":12.5},
+              {"id":2,"name":"TEE-M","stock":{"berlin":0,"lisbon":41},"price":22},
+              {"id":3,"name":"LAMP-3","stock":{"berlin":7,"lisbon":7},"price":80}]
+      - id: pairs
+        doc: A flat object is a list of pairs.
+        exec: {cmd: [echo, '{"version":"2.4.1","healthy":true,"uptime_days":41,"regions":["berlin","lisbon"]}']}
+      - id: list-with-facts
+        doc: The values next to a list are shown above its table.
+        exec: {cmd: [echo, '{"page":1,"total":2,"orders":[{"id":1041,"customer":"Ada"},{"id":1042,"customer":"Linus"}]}']}
+      - id: tree
+        doc: Anything nested is a tree.
+        exec:
+          cmd:
+            - echo
+            - >-
+              {"shop":{"name":"Acme","pages":{"home":{"visits":5120},"cart":{"visits":310}}},
+              "database":{"pool":{"used":3,"max":10},"replicas":[{"name":"db-1","lag":0},{"name":"db-2","lag":2}]}}
+      - id: text
+        doc: Text stays as it is.
+        exec: {cmd: [sh, -c, 'echo "checking the shop..."; echo "all pages answer"']}
+
+  - name: daily-report
+    doc: The deck decides what a finished run shows. tab moves between the panels.
+    steps:
+      - id: report
+        exec:
+          cmd:
+            - echo
+            - |
+              ## Yesterday
+              - **312** orders, 4 of them returned
+              - best seller: `MUG-1`
+              - see [the dashboard](https://example.com) for more
+      - id: sales
+        exec: {cmd: [echo, '[{"region":"berlin","orders":201,"revenue":8120},{"region":"lisbon","orders":111,"revenue":3904}]']}
+      - id: target
+        exec: {cmd: [echo, '87']}
+    output:
+      - {widget: markdown, from: report}
+      - {widget: table, from: 'sales | .json'}
+      - {widget: gauge, from: 'target | .stdout'}
+
+  - name: inspect-order
+    doc: The other panels a deck can use. o switches to everything that was printed.
+    steps:
+      - id: order
+        exec: {cmd: [echo, '{"id":1041,"customer":"Ada","address":{"city":"London","country":"UK"},"items":[{"sku":"MUG-1","count":2}]}']}
+      - id: history
+        exec: {cmd: [sh, -c, 'echo "09:01 ordered"; echo "09:02 paid"; echo "11:40 shipped"']}
+    output:
+      - {widget: keyvalue, from: 'order | .json | {id, customer}'}
+      - {widget: tree, from: 'order | .json'}
+      - {widget: log, from: history}
+      - {widget: text, from: 'order | .json | "Ships to \(.address.city), \(.address.country)."'}
+
+  - name: long-output
+    doc: 300 lines, printed over a few seconds. jk scrolls, g and G jump to the ends.
+    steps:
+      - id: import
+        exec:
+          cmd:
+            - sh
+            - -c
+            - |
+              for part in 1 2 3; do
+                awk -v p="$part" 'BEGIN { for (i = 1; i <= 100; i++) printf "part %d: imported product %03d\n", p, i }'
+                sleep 1
+              done
+
+  - name: service-logs
+    doc: The last lines a service wrote. The Services view opens this with l.
+    params:
+      - {name: service, type: string, required: true, pattern: "^[a-z]+$", doc: name of the service}
+    steps:
+      - id: logs
+        exec: {cmd: [sh, -c, 'for i in 1 2 3; do echo "$1: handled request $i"; done', sh, "{{ params.service }}"]}
+    output:
+      - {widget: log, from: logs}

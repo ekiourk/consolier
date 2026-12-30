@@ -1,0 +1,26 @@
+section: Forms
+doc: Forms are made from a procedure's parameters.
+procedures:
+  - name: place-order
+    doc: |
+      Every type of input. Type to edit, ↑↓ moves, ←/→ changes choices, enter runs.
+      The token is masked everywhere, also in what the steps print.
+    params:
+      - {name: customer, type: string, required: true, pattern: "^[a-z]+$", doc: "required, lower case letters only"}
+      - {name: token, type: secret, required: true, doc: "type anything: it is only printed, and always masked"}
+      - {name: product, type: choice, default: MUG-1, doc: "choices come from a command", choices_from: {exec: {cmd: [echo, '["MUG-1", "TEE-M", "LAMP-3"]']}, transform: ".json[]"}}
+      - {name: size, type: choice, choices: [small, medium, large], default: medium, doc: choices are written in the deck}
+      - {name: extras, type: multichoice, choices: [gift-wrap, card, express], default: [card], doc: "several, separated by commas"}
+      - {name: count, type: int, default: 2, doc: a whole number}
+      - {name: discount, type: float, default: 0.1, doc: a number}
+      - {name: newsletter, type: bool, default: false, doc: ←/→ switches it}
+      - {name: hold, type: duration, default: 15m, doc: "a duration, such as 30s, 15m or 2h"}
+      - {name: receipt, type: path, default: /tmp/receipt.txt, doc: "a path; no file is written"}
+    steps:
+      - id: login
+        doc: Prints the token, to show that it is masked.
+        exec: {cmd: [echo, "logging in with token {{ params.token }}"]}
+      - id: order
+        exec: {cmd: [echo, "{{ params.customer }} orders {{ params.count }} x {{ params.product }} ({{ params.size }})"]}
+      - id: options
+        exec: {cmd: [echo, "extras {{ params.extras | join(' and ') }}, discount {{ params.discount }}, newsletter {{ params.newsletter }}, hold {{ params.hold }}, receipt {{ params.receipt }}"]}
