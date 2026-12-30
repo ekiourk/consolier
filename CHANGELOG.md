@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **`consolier doctor` lists what this machine misses** of what the deck and its
+  procedures require, so that you can install it all at once.
+
 ## 1.0.0-rc.6 (2026-12-30)
 
 Changes since 1.0.0-rc.5.

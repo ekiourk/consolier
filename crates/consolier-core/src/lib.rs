@@ -18,7 +18,7 @@ pub use report::{
     Report, StepReport, exit_code, save_history, section_to_markdown, to_junit, to_markdown,
 };
 pub use requires::missing_requirements;
-pub use runner::{RunEvent, RunOptions, Verdict, run_procedure};
+pub use runner::{RunEvent, RunOptions, Verdict, run_procedure, unmet};
 pub use secrets::{Redactor, resolve_refs};
 pub use section::{SectionEvent, SectionOptions, SectionReport, run_section};
 pub use view::{fetch_choices, snapshot_view, snapshot_view_raw};

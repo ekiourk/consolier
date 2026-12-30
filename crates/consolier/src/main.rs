@@ -541,20 +541,24 @@ fn prepare(outcome: consolier::ValidateOutcome, profile: Option<&str>) -> anyhow
     let mut deck = outcome.deck;
     let mut profile =
         consolier_spec::resolve_profile(&deck, profile).map_err(|e| anyhow::anyhow!(e))?;
-    if let Some(requires) = &deck.meta.requires {
-        let missing = consolier_core::missing_requirements(
-            &requires.commands,
-            &requires.env,
-            &requires.plugins,
-            |name| consolier_plugin::PluginManager::find_binary(name).is_some(),
-        );
-        if !missing.is_empty() {
-            anyhow::bail!("this deck needs {}", missing.join("; "));
-        }
+    if let Some(needs) = unmet_by_deck(&deck) {
+        anyhow::bail!("this deck {needs}");
     }
     let mut secrets = consolier_core::resolve_refs(&mut profile).map_err(|e| anyhow::anyhow!(e))?;
     secrets.extend(consolier::resolve_connections(&mut deck)?);
     Ok((deck, profile, consolier_core::Redactor::new(secrets)))
+}
+
+/// Why the deck cannot open on this machine, if so.
+fn unmet_by_deck(deck: &consolier_spec::Deck) -> Option<String> {
+    let requires = deck.meta.requires.as_ref()?;
+    let missing = consolier_core::missing_requirements(
+        &requires.commands,
+        &requires.env,
+        &requires.plugins,
+        |name| consolier_plugin::PluginManager::find_binary(name).is_some(),
+    );
+    (!missing.is_empty()).then(|| format!("needs {}", missing.join("; ")))
 }
 
 async fn cmd_run(
@@ -834,6 +838,7 @@ fn cmd_doctor(deck_dir: &Path) -> anyhow::Result<ExitCode> {
                     format!("{errors} error(s), run `consolier validate`")
                 }
             );
+            print_missing(&outcome.deck, &registry);
         }
         Err(e) => println!("deck: none usable at {} ({e:#})", deck_dir.display()),
     }
@@ -860,6 +865,24 @@ fn cmd_doctor(deck_dir: &Path) -> anyhow::Result<ExitCode> {
     let colorterm = std::env::var("COLORTERM").unwrap_or_default();
     println!("terminal: TERM={term} COLORTERM={colorterm}");
     Ok(ExitCode::SUCCESS)
+}
+
+/// What the deck and its procedures require and this machine does not have.
+fn print_missing(deck: &consolier_spec::Deck, registry: &consolier_core::Registry) {
+    let of_the_deck = unmet_by_deck(deck);
+    let of_the_deck = of_the_deck.map(|needs| format!("this deck {needs}; it does not open here"));
+    let procedures = deck.sections.iter().flat_map(|s| &s.section.procedures);
+    let of_procedures = procedures.filter_map(|p| {
+        let needs = consolier_core::unmet(registry, p)?;
+        Some(format!("procedure {} {needs}; it is skipped here", p.name))
+    });
+    let mut missing: Vec<String> = of_the_deck.into_iter().chain(of_procedures).collect();
+    if missing.is_empty() {
+        missing.push("nothing is missing".into());
+    }
+    for line in missing {
+        println!("requires: {line}");
+    }
 }
 
 /// Built-ins plus the plugin router (approved plugins only).

@@ -98,8 +98,9 @@ fn send(events: &Option<tokio::sync::mpsc::UnboundedSender<RunEvent>>, ev: RunEv
     }
 }
 
-/// Why the procedure cannot run on this machine, if so.
-fn unmet(registry: &Registry, procedure: &Procedure) -> Option<String> {
+/// Why the procedure cannot run on this machine, if so, such as `needs the
+/// command "smartctl", which was not found`.
+pub fn unmet(registry: &Registry, procedure: &Procedure) -> Option<String> {
     let requires = procedure.requires.as_ref()?;
     let plugins = registry.get("plugin");
     let missing = crate::missing_requirements(
