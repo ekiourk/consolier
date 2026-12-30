@@ -1113,3 +1113,94 @@ fn view_table_sorts_numbers_mixed_with_text() {
     order.dedup();
     assert_eq!(order, ["9", "10", "1a"], "{shown}");
 }
+
+/// Tables, one above the other, of rows with a number `n` in the only column.
+fn highlighted_tables(count: usize, when: &str, rows: &serde_json::Value) -> ViewScreen {
+    let table = json!({"widget": {"type": "table", "from": "rows", "filter": true, "columns": ["n"],
+        "highlight": {"when": when, "style": "warn"}}});
+    let view: View = serde_json::from_value(json!({
+        "name": "Rows",
+        "sources": {"rows": {"exec": {"cmd": ["true"]}}},
+        "layout": {"direction": "vertical", "children": vec![table; count]},
+    }))
+    .unwrap();
+    let mut screen = ViewScreen::new(view, &Redactor::default());
+    screen.set_snapshot(IndexMap::from([("rows".to_string(), rows.clone())]));
+    screen
+}
+
+/// A table of the numbers 0 to 99, with every third one highlighted.
+fn hundred_rows() -> ViewScreen {
+    let rows: Vec<_> = (0..100).map(|n| json!({"n": n})).collect();
+    highlighted_tables(1, ".n % 3 == 0", &json!(rows))
+}
+
+/// The highlighted rows on the screen, top to bottom. One table of this
+/// height has room for five rows.
+fn highlighted(screen: &mut ViewScreen, height: u16) -> Vec<String> {
+    let mut terminal = Terminal::new(TestBackend::new(30, height)).unwrap();
+    terminal.draw(|f| screen.render(f)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let warn = crate::theme::token_style("warn").fg.unwrap();
+    let rows = (0..height).filter(|y| buffer[(1, *y)].fg == warn);
+    let texts = rows.map(|y| (1..29).map(|x| buffer[(x, y)].symbol()).collect::<String>());
+    texts.map(|text| text.trim().to_string()).collect()
+}
+
+fn press(screen: &mut ViewScreen, keys: &str) {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    for key in keys.chars() {
+        let _ = screen.on_key(KeyEvent::from(KeyCode::Char(key)));
+    }
+}
+
+#[test]
+fn view_highlights_rows_after_scrolling_down_and_back_up() {
+    let mut screen = hundred_rows();
+    assert_eq!(highlighted(&mut screen, 8), ["0", "3"]);
+    press(&mut screen, &"j".repeat(50)); // 46 to 50
+    assert_eq!(highlighted(&mut screen, 8), ["48"]);
+    press(&mut screen, "kkkk"); // The same rows, with the first one selected.
+    assert_eq!(highlighted(&mut screen, 8), ["48"]);
+    press(&mut screen, &"k".repeat(10)); // 36 to 40
+    assert_eq!(highlighted(&mut screen, 8), ["36", "39"]);
+}
+
+#[test]
+fn view_highlights_rows_at_the_end_of_a_long_table() {
+    let mut screen = hundred_rows();
+    highlighted(&mut screen, 8);
+    press(&mut screen, &"j".repeat(120)); // 95 to 99
+    assert_eq!(highlighted(&mut screen, 8), ["96", "99"]);
+}
+
+#[test]
+fn view_highlights_sorted_rows_by_their_own_values() {
+    let mut screen = hundred_rows();
+    highlighted(&mut screen, 8);
+    press(&mut screen, "sS"); // 99 down to 95
+    assert_eq!(highlighted(&mut screen, 8), ["99", "96"]);
+}
+
+#[test]
+fn view_highlights_filtered_rows_by_their_own_values() {
+    let mut screen = hundred_rows();
+    highlighted(&mut screen, 8);
+    press(&mut screen, "/7"); // 7, 17, 27, 37, 47
+    assert_eq!(highlighted(&mut screen, 8), ["27"]);
+}
+
+#[test]
+fn view_highlights_other_rows_when_the_condition_fails_on_one() {
+    let bad = json!({"ok": false});
+    let rows = json!([{"n": 1, "state": bad}, {"n": 2}, {"n": 3, "state": bad}]);
+    let mut screen = highlighted_tables(1, ".state.ok == false", &rows);
+    assert_eq!(highlighted(&mut screen, 8), ["1", "3"]);
+}
+
+#[test]
+fn view_highlights_rows_of_every_table() {
+    let rows = json!([{"n": 1}, {"n": 2}, {"n": 3}]);
+    let mut screen = highlighted_tables(2, ".n == 3", &rows);
+    assert_eq!(highlighted(&mut screen, 16), ["3", "3"]);
+}

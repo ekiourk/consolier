@@ -2,24 +2,52 @@ use jaq_core::load::{Arena, File, Loader};
 use jaq_core::{Compiler, Ctx, RcIter};
 use jaq_json::Val;
 
-/// Compile a jq program, reporting the first problem readably.
-pub fn jq_check(src: &str) -> Result<(), String> {
-    with_filter(src, |_| Ok(()))
-}
+/// A compiled jq program. Compiling takes much longer than running, so keep it
+/// to run it on many values.
+pub struct Jq(jaq_core::Filter<jaq_core::Native<Val>>);
 
-/// Compile and run a jq program over one input, collecting all outputs.
-pub fn jq_eval(src: &str, input: &serde_json::Value) -> Result<Vec<serde_json::Value>, String> {
-    let input = input.clone();
-    with_filter(src, move |filter| {
+impl Jq {
+    /// Compile a program, reporting the first problem readably.
+    pub fn new(src: &str) -> Result<Self, String> {
+        let arena = Arena::default();
+        let loader = Loader::new(jaq_std::defs().chain(jaq_json::defs()));
+        let modules = loader
+            .load(
+                &arena,
+                File {
+                    path: (),
+                    code: src,
+                },
+            )
+            .map_err(|errs| format_load_errors(src, errs))?;
+        let filter = Compiler::default()
+            .with_funs(jaq_std::funs().chain(jaq_json::funs()))
+            .compile(modules)
+            .map_err(|errs| format_compile_errors(src, errs))?;
+        Ok(Jq(filter))
+    }
+
+    /// Run the program on one input, collecting all outputs.
+    pub fn run(&self, input: &serde_json::Value) -> Result<Vec<serde_json::Value>, String> {
         let inputs = RcIter::new(core::iter::empty());
-        filter
-            .run((Ctx::new([], &inputs), Val::from(input)))
+        self.0
+            .run((Ctx::new([], &inputs), Val::from(input.clone())))
             .map(|r| {
                 r.map(serde_json::Value::from)
                     .map_err(|e| explain(e.to_string()))
             })
             .collect()
-    })
+    }
+}
+
+/// Check that a jq program compiles.
+pub fn jq_check(src: &str) -> Result<(), String> {
+    Jq::new(src).map(|_| ())
+}
+
+/// Compile a jq program and run it on one input.
+pub fn jq_eval(src: &str, input: &serde_json::Value) -> Result<Vec<serde_json::Value>, String> {
+    Jq::new(src)?.run(input)
 }
 
 /// Unlike the usual jq, the engine refuses to read from null. Its own words for
@@ -33,28 +61,6 @@ fn explain(error: String) -> String {
         }
         _ => error,
     }
-}
-
-fn with_filter<T>(
-    src: &str,
-    f: impl FnOnce(&jaq_core::Filter<jaq_core::Native<Val>>) -> Result<T, String>,
-) -> Result<T, String> {
-    let arena = Arena::default();
-    let loader = Loader::new(jaq_std::defs().chain(jaq_json::defs()));
-    let modules = loader
-        .load(
-            &arena,
-            File {
-                path: (),
-                code: src,
-            },
-        )
-        .map_err(|errs| format_load_errors(src, errs))?;
-    let filter = Compiler::default()
-        .with_funs(jaq_std::funs().chain(jaq_json::funs()))
-        .compile(modules)
-        .map_err(|errs| format_compile_errors(src, errs))?;
-    f(&filter)
 }
 
 fn found(token: &str) -> String {
