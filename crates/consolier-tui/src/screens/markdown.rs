@@ -5,13 +5,18 @@
 //! blocks) must never be computed from the visible window: whatever opened a
 //! block may have scrolled away.
 
+use std::ops::Range;
+
 use consolier_core::Redactor;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
 use super::json;
 use crate::data;
+use crate::links::{self, Links};
 use crate::theme;
 
 #[derive(Default)]
@@ -19,6 +24,8 @@ pub struct Markdown {
     items: Vec<Item>,
     /// `items` wrapped to `width`.
     wrapped: Vec<Line<'static>>,
+    /// The columns of the links in each wrapped line, and where they lead.
+    links: Vec<Vec<(Range<u16>, String)>>,
     width: Option<usize>,
 }
 
@@ -43,9 +50,9 @@ impl Markdown {
         if !is_data {
             return Markdown::new(&text);
         }
-        let item = |line: &str| Item {
-            line: json::colored(line),
-            indent: Some(line.len() - line.trim_start().len() + 2),
+        let item = |line: &str| {
+            let indent = line.len() - line.trim_start().len() + 2;
+            Item::new(json::colored(line), Some(indent), Vec::new())
         };
         Markdown {
             items: text.lines().map(item).collect(),
@@ -59,10 +66,20 @@ impl Markdown {
 
     pub fn lines(&mut self, width: usize) -> &[Line<'static>] {
         if self.width != Some(width) {
-            self.wrapped = wrap_page(&self.items, width);
+            let lines = self.items.iter().flat_map(|item| wrap_item(item, width));
+            (self.wrapped, self.links) = lines.unzip();
             self.width = Some(width);
         }
         &self.wrapped
+    }
+
+    /// Tell where the links lead, after these lines were drawn in this area.
+    pub fn find_links(&self, shown: Range<usize>, buffer: &Buffer, area: Rect, out: &mut Links) {
+        for (row, links) in area.rows().zip(&self.links[shown]) {
+            for (columns, address) in links {
+                out.add(buffer, row, columns, address);
+            }
+        }
     }
 
     /// How many lines there were when last drawn.
@@ -77,6 +94,30 @@ pub struct Item {
     pub line: Line<'static>,
     /// Where wrapped lines start; `None` keeps the line as it is (code).
     pub indent: Option<usize>,
+    links: ItemLinks,
+}
+
+/// Where links are in a line, in characters and in order, and where they lead.
+type ItemLinks = Vec<(Range<usize>, String)>;
+
+impl Item {
+    /// Addresses in the text are links too, next to those from the markup.
+    fn new(line: Line<'static>, indent: Option<usize>, mut links: ItemLinks) -> Self {
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        let mut found = links::addresses_in(&text);
+        // Those from the markup are in order.
+        found.retain(|(found, _)| {
+            let next = links.partition_point(|(l, _)| l.end <= found.start);
+            links.get(next).is_none_or(|(l, _)| found.end <= l.start)
+        });
+        links.extend(found);
+        links.sort_by_key(|(l, _)| l.start);
+        Item {
+            line,
+            indent,
+            links,
+        }
+    }
 }
 
 /// Parse one whole Markdown page. The lines of a paragraph or bullet become
@@ -97,10 +138,8 @@ pub fn parse_page(text: &str) -> Vec<Item> {
                 fence = None;
                 continue;
             }
-            out.push(Item {
-                line: Line::styled(format!("  {raw}"), theme::token_style("accent")),
-                indent: None,
-            });
+            let line = Line::styled(format!("  {raw}"), theme::token_style("accent"));
+            out.push(Item::new(line, None, Vec::new()));
             continue;
         }
         fence = fence_of(raw);
@@ -125,10 +164,9 @@ pub fn parse_page(text: &str) -> Vec<Item> {
                 2 => theme::title_style(),
                 _ => Style::default().add_modifier(Modifier::BOLD),
             };
-            out.push(Item {
-                line: Line::from(inline_spans(title)).style(style),
-                indent: Some(0),
-            });
+            let title = inline_text(title);
+            let line = Line::from(title.spans).style(style);
+            out.push(Item::new(line, Some(0), title.links));
             continue;
         }
         let marker = list_marker(raw);
@@ -155,16 +193,12 @@ pub fn parse_page(text: &str) -> Vec<Item> {
             text.push_str(more.trim());
         }
         let indent = data::width(&prefix);
-        let mut spans = Vec::new();
+        let mut line = Inline::default();
         if indent > 0 {
-            spans.push(Span::styled(prefix, Style::default().fg(theme::accent())));
+            line.push(Span::styled(prefix, Style::default().fg(theme::accent())));
         }
-        spans.extend(inline_spans(&text));
-        let line = Line::from(spans);
-        out.push(Item {
-            line,
-            indent: Some(indent),
-        });
+        line.append(inline_text(&text));
+        out.push(Item::new(Line::from(line.spans), Some(indent), line.links));
     }
     out
 }
@@ -213,26 +247,47 @@ fn list_marker(line: &str) -> Option<(String, &str)> {
     }
 }
 
-fn wrap_page(items: &[Item], width: usize) -> Vec<Line<'static>> {
-    items
-        .iter()
-        .flat_map(|item| wrap_item(item, width))
-        .collect()
-}
+/// A line and the columns of its links.
+type Wrapped = (Line<'static>, Vec<(Range<u16>, String)>);
 
 /// Break an item at spaces, or inside a word that is wider than a line.
-pub fn wrap_item(item: &Item, width: usize) -> Vec<Line<'static>> {
+pub fn wrap_item(item: &Item, width: usize) -> Vec<Wrapped> {
+    // The links in some of the characters, which are drawn after a margin.
+    let links = |chars: &[(char, Style)], part: Range<usize>, margin: usize| {
+        let width = |part: Range<usize>| -> usize {
+            let chars = chars[part].iter();
+            chars
+                .map(|(c, _)| data::width(c.encode_utf8(&mut [0; 4])))
+                .sum()
+        };
+        let mut found = Vec::new();
+        let first = item.links.partition_point(|(l, _)| l.end <= part.start);
+        let visible = item.links[first..].iter();
+        for (link, address) in visible.take_while(|(l, _)| l.start < part.end) {
+            let from = link.start.max(part.start);
+            let to = link.end.min(part.end);
+            let start = margin + width(part.start..from);
+            let end = start + width(from..to);
+            found.push((start as u16..end as u16, address.clone()));
+        }
+        found
+    };
+    let chars = || -> Vec<(char, Style)> {
+        let spans = item.line.spans.iter();
+        spans
+            .flat_map(|span| span.content.chars().map(|c| (c, span.style)))
+            .collect()
+    };
     let Some(indent) = item.indent.filter(|_| item.line.width() > width) else {
-        return vec![item.line.clone()];
+        if item.links.is_empty() {
+            return vec![(item.line.clone(), Vec::new())];
+        }
+        let chars = chars();
+        return vec![(item.line.clone(), links(&chars, 0..chars.len(), 0))];
     };
     // Leave at least a third of the pane to the text.
     let indent = if indent * 3 > width * 2 { 0 } else { indent };
-    let chars: Vec<(char, Style)> = item
-        .line
-        .spans
-        .iter()
-        .flat_map(|span| span.content.chars().map(|c| (c, span.style)))
-        .collect();
+    let chars = chars();
     let mut out = Vec::new();
     let mut start = 0;
     while start < chars.len() {
@@ -262,7 +317,8 @@ pub fn wrap_item(item: &Item, width: usize) -> Vec<Line<'static>> {
             let text: String = part.iter().map(|(c, _)| c).collect();
             spans.push(Span::styled(text, part[0].1));
         }
-        out.push(Line::from(spans).style(item.line.style));
+        let line = Line::from(spans).style(item.line.style);
+        out.push((line, links(&chars, start..end, margin)));
         start = end;
         while chars.get(start).is_some_and(|(c, _)| *c == ' ') {
             start += 1;
@@ -274,17 +330,17 @@ pub fn wrap_item(item: &Item, width: usize) -> Vec<Line<'static>> {
 /// A Markdown table block, rendered with aligned columns. The first row is
 /// the header; a separator below it becomes a rule. The last column is wrapped.
 fn render_table(rows: &[&str], out: &mut Vec<Item>) {
-    let cells = |row: &&str| -> Vec<Line<'static>> {
+    let cells = |row: &&str| -> Vec<Inline> {
         let row = row.trim().trim_start_matches('|').trim_end_matches('|');
         let cells = row.split('|');
-        cells.map(|c| Line::from(inline_spans(c.trim()))).collect()
+        cells.map(|c| inline_text(c.trim())).collect()
     };
     let is_rule = |row: &&str| {
         let mut cells = row.trim().trim_matches('|').split('|').map(str::trim);
         cells.all(|c| !c.is_empty() && c.chars().all(|c| matches!(c, '-' | ':')))
     };
     let has_rule = rows.get(1).is_some_and(is_rule);
-    let mut parsed: Vec<Vec<Line>> = rows.iter().map(cells).collect();
+    let mut parsed: Vec<Vec<Inline>> = rows.iter().map(cells).collect();
     if has_rule {
         parsed.remove(1);
     }
@@ -298,33 +354,63 @@ fn render_table(rows: &[&str], out: &mut Vec<Item>) {
 
     for (at, cells) in parsed.into_iter().enumerate() {
         let last = cells.len().saturating_sub(1);
-        let mut spans = Vec::new();
+        let mut line = Inline::default();
         for (i, cell) in cells.into_iter().enumerate() {
             let pad = widths[i] - cell.width() + 2;
-            let header = |span: Span<'static>| match at {
-                0 => span.patch_style(theme::title_style()),
-                _ => span,
-            };
-            spans.extend(cell.spans.into_iter().map(header));
+            line.append(match at {
+                0 => cell.patch_style(theme::title_style()),
+                _ => cell,
+            });
             if i < last {
-                spans.push(Span::raw(" ".repeat(pad)));
+                line.push(Span::raw(" ".repeat(pad)));
             }
         }
-        out.push(Item {
-            line: Line::from(spans),
-            indent: Some(widths[..last].iter().map(|w| w + 2).sum()),
-        });
+        let indent = widths[..last].iter().map(|w| w + 2).sum();
+        out.push(Item::new(Line::from(line.spans), Some(indent), line.links));
         if at == 0 && has_rule {
-            out.push(Item {
-                line: Line::styled("─".repeat(total), theme::token_style("muted")),
-                indent: None,
-            });
+            let rule = Line::styled("─".repeat(total), theme::token_style("muted"));
+            out.push(Item::new(rule, None, Vec::new()));
         }
     }
 }
 
+/// Styled text, and the links in it.
+#[derive(Default)]
+struct Inline {
+    spans: Vec<Span<'static>>,
+    links: ItemLinks,
+    /// In characters.
+    length: usize,
+}
+
+impl Inline {
+    fn push(&mut self, span: Span<'static>) {
+        self.length += span.content.chars().count();
+        self.spans.push(span);
+    }
+
+    fn append(&mut self, other: Inline) {
+        let shift = |(at, address): (Range<usize>, String)| {
+            (at.start + self.length..at.end + self.length, address)
+        };
+        self.links.extend(other.links.into_iter().map(shift));
+        self.spans.extend(other.spans);
+        self.length += other.length;
+    }
+
+    fn patch_style(mut self, style: Style) -> Inline {
+        let spans = self.spans.into_iter();
+        self.spans = spans.map(|span| span.patch_style(style)).collect();
+        self
+    }
+
+    fn width(&self) -> usize {
+        self.spans.iter().map(Span::width).sum()
+    }
+}
+
 /// The length of some markup and what it shows.
-type Inline = (usize, Vec<Span<'static>>);
+type Markup = (usize, Inline);
 
 /// Openers known to have no end in the rest of the text. Without this, each
 /// of many would search a long text to its end.
@@ -336,10 +422,10 @@ struct Unclosed {
     link: bool,
 }
 
-/// Inline Markdown: `code`, **bold**, and [text](url) (the URL is dropped —
-/// a terminal page cannot follow it anyway). Markup without an end is text.
-fn inline_spans(raw: &str) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
+/// Inline Markdown: `code`, **bold**, and [text](url), which shows the text.
+/// Markup without an end is text.
+fn inline_text(raw: &str) -> Inline {
+    let mut out = Inline::default();
     let mut unclosed = Unclosed::default();
     // Where the text that is not in a span yet starts.
     let mut plain = 0;
@@ -364,20 +450,20 @@ fn inline_spans(raw: &str) -> Vec<Span<'static>> {
             continue;
         };
         if plain < at {
-            spans.push(Span::raw(raw[plain..at].to_string()));
+            out.push(Span::raw(raw[plain..at].to_string()));
         }
-        spans.extend(inner);
+        out.append(inner);
         at += len;
         plain = at;
     }
-    if plain < raw.len() || spans.is_empty() {
-        spans.push(Span::raw(raw[plain..].to_string()));
+    if plain < raw.len() || out.spans.is_empty() {
+        out.push(Span::raw(raw[plain..].to_string()));
     }
-    spans
+    out
 }
 
 /// Code ends at the same number of backticks as it starts with.
-fn code_span(rest: &str, backticks: usize, unclosed: &mut Unclosed) -> Option<Inline> {
+fn code_span(rest: &str, backticks: usize, unclosed: &mut Unclosed) -> Option<Markup> {
     if unclosed.code.contains(&backticks) {
         return None;
     }
@@ -392,14 +478,16 @@ fn code_span(rest: &str, backticks: usize, unclosed: &mut Unclosed) -> Option<In
             let inner = code.strip_prefix(' ').and_then(|c| c.strip_suffix(' '));
             let code = inner.filter(|c| c.contains('`')).unwrap_or(code);
             let style = Style::default().fg(theme::accent());
-            return Some((at, vec![Span::styled(code.to_string(), style)]));
+            let mut shown = Inline::default();
+            shown.push(Span::styled(code.to_string(), style));
+            return Some((at, shown));
         }
     }
     unclosed.code.push(backticks);
     None
 }
 
-fn bold_span(rest: &str, unclosed: &mut Unclosed) -> Option<Inline> {
+fn bold_span(rest: &str, unclosed: &mut Unclosed) -> Option<Markup> {
     let text = &rest[2..];
     if unclosed.bold || text.starts_with(' ') {
         return None;
@@ -413,32 +501,56 @@ fn bold_span(rest: &str, unclosed: &mut Unclosed) -> Option<Inline> {
         return None;
     };
     let bold = Style::default().add_modifier(Modifier::BOLD);
-    let inner = inline_spans(&text[..end]).into_iter();
-    Some((end + 4, inner.map(|s| s.patch_style(bold)).collect()))
+    Some((end + 4, inline_text(&text[..end]).patch_style(bold)))
 }
 
-fn link_span(rest: &str, unclosed: &mut Unclosed) -> Option<Inline> {
+fn link_span(rest: &str, unclosed: &mut Unclosed) -> Option<Markup> {
     let text = &rest[1..];
     let close = text.find(['[', ']'])?;
     let url = text[close..].strip_prefix("](")?;
     if unclosed.link {
         return None;
     }
-    let Some(end) = url.find(')') else {
+    let Some(end) = end_of_target(url) else {
         unclosed.link = true;
         return None;
     };
     let link = Style::default()
         .fg(theme::accent())
         .add_modifier(Modifier::UNDERLINED);
-    let inner = inline_spans(&text[..close]).into_iter();
-    let len = 1 + close + 2 + end + 1;
-    Some((len, inner.map(|s| s.patch_style(link)).collect()))
+    let mut shown = inline_text(&text[..close]).patch_style(link);
+    // There may be a title after the address.
+    let target = url[..end].split_whitespace().next();
+    shown.links = match target.and_then(links::web_address) {
+        Some(address) => vec![(0..shown.length, address)],
+        None => Vec::new(),
+    };
+    Some((1 + close + 2 + end + 1, shown))
+}
+
+/// The bracket that ends a link, after those that belong to its address.
+fn end_of_target(url: &str) -> Option<usize> {
+    let mut open = 0;
+    for (at, c) in url.char_indices() {
+        match c {
+            '(' => open += 1,
+            ')' if open == 0 => return Some(at),
+            ')' => open -= 1,
+            _ if c.is_whitespace() => break,
+            _ => {}
+        }
+    }
+    url.find(')')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wrap_page(items: &[Item], width: usize) -> Vec<Line<'static>> {
+        let lines = items.iter().flat_map(|item| wrap_item(item, width));
+        lines.map(|(line, _)| line).collect()
+    }
 
     fn render_page(text: &str) -> Vec<Line<'static>> {
         wrap_page(&parse_page(text), 80)
@@ -501,7 +613,7 @@ mod tests {
 
     #[test]
     fn inline_markup_becomes_spans() {
-        let spans = inline_spans("run `consolier` with **care** now");
+        let spans = inline_text("run `consolier` with **care** now").spans;
         let joined: String = spans.iter().map(|s| s.content.as_ref()).collect::<String>();
         assert_eq!(joined, "run consolier with care now");
         assert!(
@@ -509,8 +621,8 @@ mod tests {
                 .iter()
                 .any(|s| s.style.add_modifier.contains(Modifier::BOLD))
         );
-        // A link keeps its text and drops the URL.
-        let spans = inline_spans("see [the spec](SPEC.md) for more");
+        // A link shows its text and not the URL.
+        let spans = inline_text("see [the spec](SPEC.md) for more").spans;
         let joined: String = spans.iter().map(|s| s.content.as_ref()).collect::<String>();
         assert_eq!(joined, "see the spec for more");
     }
@@ -600,7 +712,7 @@ mod tests {
 
     #[track_caller]
     fn assert_inline(raw: &str, shown: &str) {
-        let spans = inline_spans(raw);
+        let spans = inline_text(raw).spans;
         let joined: String = spans.iter().map(|s| s.content.as_ref()).collect();
         assert_eq!(joined, shown);
     }

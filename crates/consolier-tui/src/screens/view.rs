@@ -14,6 +14,7 @@ use super::columns;
 use super::markdown::Markdown;
 use crate::app::Nav;
 use crate::data;
+use crate::links::Links;
 use crate::show;
 use crate::theme;
 
@@ -95,6 +96,7 @@ pub struct ViewScreen {
     history: std::collections::HashMap<String, Vec<f64>>,
     active_tab: usize,
     tab_count: usize,
+    pub links: Links,
 }
 
 impl ViewScreen {
@@ -117,6 +119,7 @@ impl ViewScreen {
             history: std::collections::HashMap::new(),
             active_tab: 0,
             tab_count: 0,
+            links: Links::default(),
         }
     }
 
@@ -298,6 +301,7 @@ impl ViewScreen {
 
         let layout = self.view.layout.clone();
         let mut first_table = true;
+        self.links = Links::default();
         self.render_node(&layout, frame, main, &mut first_table);
 
         let mut hints = String::from(" esc back   jk move   r refresh");
@@ -352,6 +356,7 @@ impl ViewScreen {
         // `$selected` binds the ORIGINAL source-array index of the focused
         // table's selection — display order changes under filter/sort.
         let selected = self.selected_original;
+        let inner = Block::bordered().inner(area);
         // A failed source is the widget's story: show ITS error, not the
         // fallout (empty tables, null-shaped jq results).
         if let Some(expr) = widget_from_exprs(widget).first() {
@@ -359,13 +364,15 @@ impl ViewScreen {
             if let Some(base) = self.snapshot.get(source)
                 && let Some(err) = data::source_error(base)
             {
+                let text = format!("⚠ {}", self.redact.redact_str(&err));
                 frame.render_widget(
-                    Paragraph::new(format!("⚠ {}", self.redact.redact_str(&err)))
+                    Paragraph::new(text.as_str())
                         .style(theme::token_style("warn"))
                         .wrap(Wrap { trim: false })
                         .block(Block::bordered().title(format!(" {source} "))),
                     area,
                 );
+                self.links.find(frame.buffer_mut(), inner, &text);
                 return;
             }
         }
@@ -497,8 +504,8 @@ impl ViewScreen {
                     let name = self.redact.redact_str(name);
                     title.push_str(&format!("↕{name}{} ", if asc { "↑" } else { "↓" }));
                 }
-                let widths = widths.iter().map(|w| Constraint::Length(*w));
-                let table = Table::new(rows, widths)
+                let constraints = widths.iter().map(|w| Constraint::Length(*w));
+                let table = Table::new(rows, constraints)
                     .header(header)
                     .row_highlight_style(theme::selected_style())
                     .block(Block::bordered().title(title));
@@ -507,21 +514,35 @@ impl ViewScreen {
                 } else {
                     frame.render_widget(table, area);
                 }
+                let first = if is_focus {
+                    self.table_state.offset()
+                } else {
+                    0
+                };
+                let shown = display_rows.iter().skip(first);
+                columns::find_links(&mut self.links, frame.buffer_mut(), inner, &widths, shown);
             }
             Widget::Keyvalue { from } => {
                 let value = data::resolve_from(from, &self.snapshot, selected);
-                let rows: Vec<Row> = data::as_pairs(&self.redacted(&value))
-                    .into_iter()
-                    .map(|(k, v)| {
-                        Row::new([
-                            Cell::from(self.redact.redact_str(&k)).style(theme::title_style()),
-                            Cell::from(v),
-                        ])
-                    })
+                let pairs = data::as_pairs(&self.redacted(&value)).into_iter();
+                let pairs: Vec<Vec<String>> = pairs
+                    .map(|(k, v)| vec![self.redact.redact_str(&k), v])
                     .collect();
-                let table = Table::new(rows, [Constraint::Percentage(35), Constraint::Fill(1)])
+                let rows = pairs.iter().map(|pair| {
+                    Row::new([
+                        Cell::from(pair[0].as_str()).style(theme::title_style()),
+                        Cell::from(pair[1].as_str()),
+                    ])
+                });
+                let table = Table::new(rows, columns::PAIRS)
                     .block(Block::bordered().title(format!(" {from} ")));
                 frame.render_widget(table, area);
+                columns::find_links_in_pairs(
+                    &mut self.links,
+                    frame.buffer_mut(),
+                    inner,
+                    pairs.iter(),
+                );
             }
             Widget::Log { from, .. } => {
                 let value = data::resolve_from(from, &self.snapshot, selected);
@@ -534,6 +555,8 @@ impl ViewScreen {
                     ),
                     area,
                 );
+                let shown = tail.iter().map(String::as_str);
+                self.links.find_lines(frame.buffer_mut(), inner, shown);
             }
             Widget::Markdown { from, content } => {
                 let mut text = match (from, content) {
@@ -544,8 +567,10 @@ impl ViewScreen {
                     (None, content) => Markdown::new(content.as_deref().unwrap_or("")),
                 };
                 let block = Block::bordered();
-                let lines = text.lines(block.inner(area).width as usize).to_vec();
+                let lines = text.lines(inner.width as usize).to_vec();
+                let shown = 0..lines.len();
                 frame.render_widget(Paragraph::new(lines).block(block), area);
+                text.find_links(shown, frame.buffer_mut(), inner, &mut self.links);
             }
             Widget::Text { from, content } => {
                 let text = match (from, content) {
@@ -559,11 +584,12 @@ impl ViewScreen {
                     _ => String::new(),
                 };
                 frame.render_widget(
-                    Paragraph::new(text)
+                    Paragraph::new(text.as_str())
                         .wrap(Wrap { trim: false })
                         .block(Block::bordered()),
                     area,
                 );
+                self.links.find(frame.buffer_mut(), inner, &text);
             }
             Widget::Gauge { from, max, label } => {
                 let value = data::resolve_from(from, &self.snapshot, selected);
@@ -597,6 +623,8 @@ impl ViewScreen {
                         .block(Block::bordered().title(format!(" {from} "))),
                     area,
                 );
+                let shown = lines.iter().map(String::as_str);
+                self.links.find_lines(frame.buffer_mut(), inner, shown);
             }
             Widget::Status {
                 assert,

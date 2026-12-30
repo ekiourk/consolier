@@ -5,6 +5,8 @@ mod headless_only_tests;
 pub mod help;
 pub mod home;
 pub mod json;
+#[cfg(test)]
+mod link_tests;
 pub mod markdown;
 pub mod output;
 pub mod result;
@@ -28,18 +30,28 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Clear, Paragraph};
 
 use crate::app::{App, Screen};
-use crate::links;
+use crate::links::Links;
 use crate::theme;
 
 pub fn render(app: &mut App, frame: &mut Frame) {
+    let mut links = Links::default();
     match app.screens.last_mut() {
         Some(Screen::Home(s)) => s.render(frame),
-        Some(Screen::View(s)) => s.render(frame),
+        Some(Screen::View(s)) => {
+            s.render(frame);
+            links = std::mem::take(&mut s.links);
+        }
         Some(Screen::Form(s)) => s.render(frame),
-        Some(Screen::Run(s, _)) => s.render(frame),
+        Some(Screen::Run(s, _)) => {
+            s.render(frame);
+            links = std::mem::take(&mut s.links);
+        }
         Some(Screen::SectionRun(s, _)) => s.render(frame),
         Some(Screen::Spec(s)) => s.render(frame),
-        Some(Screen::Help(s)) => s.render(frame),
+        Some(Screen::Help(s)) => {
+            s.render(frame);
+            links = std::mem::take(&mut s.links);
+        }
         None => {}
     }
     if let Some(confirm) = &app.confirm {
@@ -51,7 +63,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     if app.logs_open {
         render_log_drawer(app, frame);
     }
-    links::mark(frame.buffer_mut());
+    links.mark(frame.buffer_mut());
 }
 
 /// The Quake-style console: the newest logs, over whatever screen is active.

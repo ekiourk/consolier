@@ -1,81 +1,330 @@
 //! Web addresses on the screen become links the terminal can open.
 
 use std::num::NonZeroU16;
+use std::ops::Range;
 
 use ratatui::buffer::{Buffer, CellDiffOption, CellWidth};
-use ratatui::style::Modifier;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::Span;
 
-/// Turn every `http(s)` address on the screen into a link, except those that
-/// may be cut off: a wrong address is worse than no link.
-pub fn mark(buffer: &mut Buffer) {
-    let area = buffer.area;
-    for y in area.top()..area.bottom() {
-        for link in links_in(buffer, y) {
-            let width = link.end - link.start;
-            for x in link.start..link.end {
-                buffer[(x, y)].modifier |= Modifier::UNDERLINED;
-            }
-            // The first cell draws the whole link, so that it is never drawn in
-            // part. That it is wider makes the other cells be left out, and be
-            // drawn again once the link is gone.
-            let (address, text) = (&link.address, &link.text);
-            let first = &mut buffer[(link.start, y)];
-            first.set_symbol(&format!(
-                "\x1b]8;id=url;{address}\x1b\\{text}\x1b]8;;\x1b\\"
-            ));
-            if let Some(width) = NonZeroU16::new(width) {
-                first.set_diff_option(CellDiffOption::ForcedWidth(width));
-            }
-        }
-    }
+use crate::data;
+
+/// Enough of a cut line to find the end of an address in it. Printed JSON may
+/// be one very long line.
+const MAX_CUT: usize = 2000;
+
+/// What a screen knows about its links and cannot be seen on it: where an
+/// address leads that is cut or wrapped.
+#[derive(Default)]
+pub struct Links {
+    links: Vec<Link>,
 }
 
+/// A piece of one line that is, or must not become, a link.
 struct Link {
+    y: u16,
     /// The first column, and the one after the last.
     start: u16,
     end: u16,
     text: String,
-    address: String,
+    /// `None` if it is not known where it leads.
+    address: Option<String>,
 }
 
-fn links_in(buffer: &Buffer, y: u16) -> Vec<Link> {
-    let area = buffer.area;
-    // Wide characters take two cells, and the second one is empty.
-    let mut row: Vec<(u16, &str)> = Vec::new();
-    let mut x = area.left();
-    while x < area.right() {
-        let cell = &buffer[(x, y)];
-        row.push((x, cell.symbol()));
-        x += cell.cell_width().max(1);
+/// An address in a text, without the punctuation after it.
+struct Address {
+    symbols: Vec<String>,
+    /// In characters of the text.
+    range: Range<usize>,
+    /// `None` if a part is masked or missing.
+    link: Option<String>,
+}
+
+type Row<'a> = Vec<(u16, &'a str)>;
+
+impl Links {
+    /// Find the addresses in an area that was drawn with this text, wrapped if
+    /// it is higher than one line.
+    pub fn find(&mut self, buffer: &Buffer, area: Rect, text: &str) {
+        let area = area.intersection(buffer.area);
+        if !text.contains("://") || area.is_empty() {
+            return;
+        }
+        let rows: Vec<Row> = area.rows().map(|row| symbols_in(buffer, row)).collect();
+        let mut found = Vec::new();
+        for (y, row) in rows.iter().enumerate() {
+            let symbols: Vec<&str> = row.iter().map(|(_, s)| *s).collect();
+            for word in words_with_address(&symbols) {
+                found.push((y, symbols[word.clone()].to_vec(), word));
+            }
+        }
+        // A long text can have thousands of addresses that are not visible.
+        let mut starts: Vec<String> = found.iter().map(|(_, shown, _)| start_of(shown)).collect();
+        starts.dedup();
+        let lines = text.lines();
+        let lines = lines.filter(|line| starts.iter().any(|start| line.contains(start)));
+        let known: Vec<Address> = lines.flat_map(addresses).collect();
+
+        for (y, shown, word) in found {
+            // More than one is possible if they start the same.
+            let mut fits: Vec<_> = known
+                .iter()
+                .filter_map(|a| Some((pieces(a, &shown, &rows, y, &word, area)?, &a.link)))
+                .collect();
+            let Some((pieces, link)) = fits.pop() else {
+                continue;
+            };
+            let certain = fits.iter().all(|(_, other)| *other == link);
+            for (row, columns) in pieces {
+                let address = link.clone().filter(|_| certain);
+                self.push(buffer, area.y + row as u16, columns, address);
+            }
+        }
     }
 
-    let mut links = Vec::new();
-    let mut at = 0;
-    while at < row.len() {
-        let rest = &row[at..];
-        let length = rest.iter().take_while(|(_, s)| in_address(s)).count();
+    /// The same for lines that are cut at the edge of the area, one per row.
+    pub fn find_lines<'a>(
+        &mut self,
+        buffer: &Buffer,
+        area: Rect,
+        lines: impl IntoIterator<Item = &'a str>,
+    ) {
+        for (row, line) in area.rows().zip(lines) {
+            let length = usize::from(area.width) + MAX_CUT;
+            match line.char_indices().nth(length) {
+                Some((end, _)) => self.find(buffer, row, &format!("{}…", &line[..end])),
+                None => self.find(buffer, row, line),
+            }
+        }
+    }
+
+    /// A link whose text is not its address. The columns may end outside of
+    /// the area.
+    pub fn add(&mut self, buffer: &Buffer, line: Rect, columns: &Range<u16>, address: &str) {
+        let line = line.intersection(buffer.area);
+        let start = line.x.saturating_add(columns.start).min(line.right());
+        let end = line.x.saturating_add(columns.end).min(line.right());
+        if !line.is_empty() && start < end {
+            self.push(buffer, line.y, start..end, Some(address.to_string()));
+        }
+    }
+
+    pub fn append(&mut self, other: Links) {
+        self.links.extend(other.links);
+    }
+
+    fn push(&mut self, buffer: &Buffer, y: u16, columns: Range<u16>, address: Option<String>) {
+        self.links.push(Link {
+            y,
+            text: text_at(buffer, y, &columns),
+            start: columns.start,
+            end: columns.end,
+            address,
+        });
+    }
+
+    /// Draw the links, and those that can be seen in full anywhere else on the
+    /// screen. An address that may be cut off is not one of them: a wrong
+    /// address is worse than no link.
+    pub fn mark(mut self, buffer: &mut Buffer) {
+        // A window may have been drawn over them.
+        self.links
+            .retain(|l| text_at(buffer, l.y, &(l.start..l.end)) == l.text);
+        for row in buffer.area.rows() {
+            for link in visible_links(buffer, row) {
+                let taken = |l: &Link| l.y == link.y && l.start < link.end && link.start < l.end;
+                if !self.links.iter().any(taken) {
+                    self.links.push(link);
+                }
+            }
+        }
+        for link in &self.links {
+            link.draw(buffer);
+        }
+    }
+}
+
+impl Link {
+    fn draw(&self, buffer: &mut Buffer) {
+        let Some(address) = &self.address else {
+            return;
+        };
+        for x in self.start..self.end {
+            buffer[(x, self.y)].modifier |= Modifier::UNDERLINED;
+        }
+        // The first cell draws the whole link, so that it is never drawn in
+        // part. That it is wider makes the other cells be left out, and be
+        // drawn again once the link is gone.
+        let text = &self.text;
+        let first = &mut buffer[(self.start, self.y)];
+        first.set_symbol(&format!(
+            "\x1b]8;id=url;{address}\x1b\\{text}\x1b]8;;\x1b\\"
+        ));
+        if let Some(width) = NonZeroU16::new(self.end - self.start) {
+            first.set_diff_option(CellDiffOption::ForcedWidth(width));
+        }
+    }
+}
+
+/// Where a link leads, if it is a complete web address.
+pub fn web_address(address: &str) -> Option<String> {
+    let found = addresses(address).into_iter().next()?;
+    (found.range.start == 0 && found.symbols.concat() == address).then_some(found.link)?
+}
+
+/// The web addresses in a line of text, and where they are in characters.
+pub fn addresses_in(line: &str) -> Vec<(Range<usize>, String)> {
+    let found = addresses(line).into_iter();
+    found.filter_map(|a| Some((a.range, a.link?))).collect()
+}
+
+fn addresses(line: &str) -> Vec<Address> {
+    if !line.contains("://") {
+        return Vec::new();
+    }
+    let span = Span::raw(line);
+    let symbols: Vec<&str> = span
+        .styled_graphemes(Style::default())
+        .map(|grapheme| grapheme.symbol)
+        .collect();
+    let chars = |symbols: &[&str]| symbols.iter().map(|s| s.chars().count()).sum::<usize>();
+    // How far the characters are counted.
+    let (mut counted, mut start) = (0, 0);
+    let mut found = Vec::new();
+    for word in words_with_address(&symbols) {
+        start += chars(&symbols[counted..word.start]);
+        counted = word.start;
+        let hidden = symbols.get(word.end).is_some_and(|s| may_hide_the_rest(s));
+        let shown = &symbols[word];
+        let length = match hidden {
+            true => shown.len(),
+            false => length_without_punctuation(shown),
+        };
+        let address = &shown[..length];
+        found.push(Address {
+            symbols: address.iter().map(|s| s.to_string()).collect(),
+            range: start..start + chars(address),
+            link: (!hidden).then(|| encoded(&address.concat())),
+        });
+    }
+    found
+}
+
+/// Where the address is on the screen, if it can be the one that starts at
+/// `found` in line `y`: the line and columns of each of its pieces.
+fn pieces(
+    address: &Address,
+    shown: &[&str],
+    rows: &[Row],
+    y: usize,
+    found: &Range<usize>,
+    area: Rect,
+) -> Option<Vec<(usize, Range<u16>)>> {
+    let columns = |row: &Row, cells: Range<usize>| {
+        let end = row.get(cells.end).map_or(area.right(), |(x, _)| *x);
+        row[cells.start].0..end
+    };
+    let whole = &address.symbols[..];
+    let same = std::iter::zip(whole, shown).all(|(a, b)| a == b);
+    if !same {
+        return None;
+    }
+    if whole.len() == shown.len() || whole.len() == length_without_punctuation(shown) {
+        let cells = found.start..found.start + whole.len();
+        return Some(vec![(y, columns(&rows[y], cells))]);
+    }
+
+    let mut rest = whole.get(shown.len()..)?;
+    let mut pieces = vec![(y, columns(&rows[y], found.clone()))];
+    if rows[y].get(found.end).is_some_and(|(_, s)| *s == "…") {
+        return Some(pieces);
+    }
+    let mut row = y;
+    let mut end = found.end;
+    loop {
+        // Does the line end here because the next character has no room?
+        let used = rows[row].get(end).map_or(area.right(), |(x, _)| *x);
+        if usize::from(area.right() - used) >= data::width(&rest[0]) {
+            return None;
+        }
+        row += 1;
+        let Some(next) = rows.get(row) else {
+            return Some(pieces);
+        };
+        let start = next.iter().position(|(_, s)| *s != " ")?;
+        let same = next[start..].iter().zip(rest);
+        let length = same.take_while(|((_, a), b)| a == b).count();
         if length == 0 {
-            at += 1;
+            return None;
+        }
+        end = start + length;
+        pieces.push((row, columns(next, start..end)));
+        rest = &rest[length..];
+        if rest.is_empty() {
+            return Some(pieces);
+        }
+    }
+}
+
+/// What a line that contains this address must contain.
+fn start_of(shown: &[&str]) -> String {
+    shown[..length_without_punctuation(shown)].concat()
+}
+
+fn text_at(buffer: &Buffer, y: u16, columns: &Range<u16>) -> String {
+    let width = columns.end - columns.start;
+    let row = symbols_in(buffer, Rect::new(columns.start, y, width, 1));
+    row.into_iter().map(|(_, symbol)| symbol).collect()
+}
+
+/// The characters in a row, and their columns.
+fn symbols_in(buffer: &Buffer, row: Rect) -> Row<'_> {
+    let mut symbols = Vec::new();
+    let mut x = row.left();
+    while x < row.right() {
+        let cell = &buffer[(x, row.y)];
+        symbols.push((x, cell.symbol()));
+        // The second cell of a wide character is empty.
+        x += cell.cell_width().max(1);
+    }
+    symbols
+}
+
+fn visible_links(buffer: &Buffer, row: Rect) -> Vec<Link> {
+    let cells = symbols_in(buffer, row);
+    let symbols: Vec<&str> = cells.iter().map(|(_, s)| *s).collect();
+    let mut links = Vec::new();
+    for word in words_with_address(&symbols) {
+        let after = symbols.get(word.end);
+        if after.is_none_or(|s| may_hide_the_rest(s)) {
             continue;
         }
-        let word: Vec<&str> = rest[..length].iter().map(|(_, s)| *s).collect();
-        let after = rest.get(length).map(|(_, s)| *s);
-        if let Some(start) = start_of_address(&word)
-            && !after.is_none_or(may_hide_the_rest)
-        {
-            let address = &word[start..];
-            let address = &address[..length_without_punctuation(address)];
-            let end = at + start + address.len();
-            links.push(Link {
-                start: row[at + start].0,
-                end: row[end].0,
-                text: address.concat(),
-                address: encoded(&address.concat()),
-            });
-        }
-        at += length;
+        let length = length_without_punctuation(&symbols[word.clone()]);
+        let text = symbols[word.start..word.start + length].concat();
+        links.push(Link {
+            y: row.y,
+            start: cells[word.start].0,
+            end: cells[word.start + length].0,
+            address: Some(encoded(&text)),
+            text,
+        });
     }
     links
+}
+
+/// Addresses, up to the end of the word they are in.
+fn words_with_address(symbols: &[&str]) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < symbols.len() {
+        let length = symbols[at..].iter().take_while(|s| in_address(s)).count();
+        if let Some(start) = start_of_address(&symbols[at..at + length]) {
+            found.push(at + start..at + length);
+        }
+        at += length.max(1);
+    }
+    found
 }
 
 /// Can this be part of an address? Quotes and `<>` never are.
@@ -136,12 +385,13 @@ fn encoded(address: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::buffer::CellDiffOption;
-    use ratatui::layout::Rect;
-    use ratatui::style::{Modifier, Style};
     use ratatui::widgets::{Block, Clear, Paragraph, Widget};
 
     use super::*;
+
+    fn mark(buffer: &mut Buffer) {
+        Links::default().mark(buffer);
+    }
 
     fn screen(lines: &[&str]) -> Buffer {
         let mut buffer = Buffer::with_lines(lines.iter().copied());

@@ -303,7 +303,7 @@ impl App {
         });
     }
 
-    fn new_run(&mut self) -> (ActiveRun, CancellationToken) {
+    pub(crate) fn new_run(&mut self) -> (ActiveRun, CancellationToken) {
         self.last_run += 1;
         let cancel = CancellationToken::new();
         let run = ActiveRun {

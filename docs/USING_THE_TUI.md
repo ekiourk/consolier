@@ -58,9 +58,10 @@ result, enter to fold a branch of a tree, `o` for the declared output or everyth
 ## Links
 
 Addresses that start with `http://` or `https://` are underlined and can be
-opened, in most terminals with ctrl+click. One that is cut off, reaches the
-edge of its panel or contains a masked secret is not a link, because it would
-lead to the wrong place. Terminals that do not support links show the text only.
+opened, in most terminals with ctrl+click. An address that is cut or wrapped
+opens in full, and so does the text of a Markdown link. One that contains a
+masked secret is not a link, because it would lead to the wrong place. Terminals
+that do not support links show the text only.
 
 ## The log drawer (F12)
 

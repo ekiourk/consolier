@@ -9,6 +9,7 @@ use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph};
 
 use super::markdown::Markdown;
 use crate::app::Nav;
+use crate::links::Links;
 use crate::theme;
 
 const PAGES: &[(&str, &str)] = &[
@@ -26,6 +27,7 @@ pub struct HelpScreen {
     page: ListState,
     pages: Vec<Markdown>,
     scroll: Option<usize>,
+    pub links: Links,
 }
 
 impl HelpScreen {
@@ -36,6 +38,7 @@ impl HelpScreen {
             page,
             pages: PAGES.iter().map(|(_, text)| Markdown::new(text)).collect(),
             scroll: Some(0),
+            links: Links::default(),
         }
     }
 
@@ -110,6 +113,9 @@ impl HelpScreen {
                 .block(Block::bordered().title(format!(" {} ", PAGES[idx].0))),
             right,
         );
+        self.links = Links::default();
+        let inner = Block::bordered().inner(right);
+        self.pages[idx].find_links(start..end, frame.buffer_mut(), inner, &mut self.links);
         super::hint_bar(
             frame,
             bar,
@@ -128,7 +134,7 @@ mod tests {
         for (name, text) in PAGES {
             let items = parse_page(text);
             for item in items.iter().filter(|item| item.indent.is_some()) {
-                for line in wrap_item(item, 58) {
+                for (line, _) in wrap_item(item, 58) {
                     assert!(line.width() <= 58, "{name}: {line}");
                 }
             }
