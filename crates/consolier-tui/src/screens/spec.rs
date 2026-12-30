@@ -9,6 +9,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 
 use crate::app::Nav;
+use crate::data;
 use crate::theme;
 
 pub const KONAMI: [KeyCode; 10] = [
@@ -127,10 +128,11 @@ impl SpecScreen {
         let body: Vec<Line> = self.lines[start..end]
             .iter()
             .map(|l| {
+                let text = data::printable(l);
                 if l.starts_with("────") {
-                    Line::styled(l.clone(), theme::title_style())
+                    Line::styled(text, theme::title_style())
                 } else {
-                    Line::raw(l.clone())
+                    Line::raw(text)
                 }
             })
             .collect();

@@ -596,6 +596,9 @@ impl ViewScreen {
                     (None, Some(c)) => c.clone(),
                     _ => String::new(),
                 };
+                // Every line takes at least one row, and there can be many more.
+                let lines = text.lines().take(usize::from(inner.height));
+                let text = lines.collect::<Vec<_>>().join("\n");
                 let text = data::printable(&text);
                 frame.render_widget(
                     Paragraph::new(text.as_ref())

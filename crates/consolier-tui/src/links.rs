@@ -103,14 +103,20 @@ impl Links {
         }
     }
 
-    /// A link whose text is not its address. The columns may end outside of
-    /// the area.
-    pub fn add(&mut self, buffer: &Buffer, line: Rect, columns: &Range<u16>, address: &str) {
+    /// A link whose text is not its address, or text that must not be a link.
+    /// The columns may end outside of the area.
+    pub fn add(
+        &mut self,
+        buffer: &Buffer,
+        line: Rect,
+        columns: &Range<u16>,
+        address: Option<&str>,
+    ) {
         let line = line.intersection(buffer.area);
         let start = line.x.saturating_add(columns.start).min(line.right());
         let end = line.x.saturating_add(columns.end).min(line.right());
         if !line.is_empty() && start < end {
-            self.push(buffer, line.y, start..end, Some(address.to_string()));
+            self.push(buffer, line.y, start..end, address.map(String::from));
         }
     }
 
@@ -196,10 +202,11 @@ pub fn web_address(address: &str) -> Option<String> {
     (found.range.start == 0 && found.symbols.concat() == address).then_some(found.link)?
 }
 
-/// The web addresses in a line of text, and where they are in characters.
-pub fn addresses_in(line: &str) -> Vec<(Range<usize>, String)> {
+/// The web addresses in a line of text: where they are in characters, and
+/// where they lead if that is known.
+pub fn addresses_in(line: &str) -> Vec<(Range<usize>, Option<String>)> {
     let found = addresses(line).into_iter();
-    found.filter_map(|a| Some((a.range, a.link?))).collect()
+    found.map(|a| (a.range, a.link)).collect()
 }
 
 fn addresses(line: &str) -> Vec<Address> {
@@ -348,11 +355,22 @@ fn words_with_address(symbols: &[&str]) -> Vec<Range<usize>> {
     while at < symbols.len() {
         let length = symbols[at..].iter().take_while(|s| in_address(s)).count();
         if let Some(start) = start_of_address(&symbols[at..at + length]) {
-            found.push(at + start..at + length);
+            let word = at + start..at + length;
+            let emphasized = symbols[..word.start].last() == Some(&"*");
+            let end = word.end - usize::from(emphasized) * emphasis_after(&symbols[word.clone()]);
+            found.push(word.start..end);
         }
         at += length.max(1);
     }
     found
+}
+
+/// How much of a word is the end of `*emphasis*` and the punctuation after it.
+fn emphasis_after(word: &[&str]) -> usize {
+    let end = word.iter().rev().take_while(|s| ends_word(s)).count();
+    let end = &word[word.len() - end..];
+    let star = end.iter().position(|s| *s == "*");
+    star.map_or(0, |at| end.len() - at)
 }
 
 /// Can this be part of an address? Quotes and `<>` never are.
@@ -374,9 +392,11 @@ fn may_go_on(after: &[&str]) -> bool {
     match first {
         // The mark of a cut text, a masked secret, and the edge of a panel.
         '…' | '•' | '\u{2500}'..='\u{259f}' => true,
-        // A placeholder, and `&` as some programs write it in JSON.
+        // `{id}`, and `&` as some programs write it in JSON.
         '{' => true,
         '\\' => next == Some(&"u"),
+        // `<id>`, but not `</loc>`.
+        '<' => next.is_some_and(|s| s.starts_with(char::is_alphabetic)),
         // Closing quotes and dashes, if they are not inside of a word.
         '\'' | '`' | '|' | '^' | '}' => word_follows(),
         '‘' | '’' | '“' | '”' | '«' | '»' | '‹' | '›' | '–' | '—' => {
@@ -424,7 +444,7 @@ fn length_without_punctuation(address: &[&str]) -> usize {
 }
 
 fn ends_word(symbol: &str) -> bool {
-    is_punctuation(symbol) || matches!(symbol, ")" | "]")
+    is_punctuation(symbol) || matches!(symbol, ")" | "]" | "*")
 }
 
 fn is_punctuation(symbol: &str) -> bool {
@@ -544,6 +564,7 @@ mod tests {
             "https://a.example/Schrödinger's_cat",
             "https://a.example/Schrödinger’s_cat",
             "https://a.example/{id}/x",
+            "https://a.example/<id>/x",
             "https://a.example/🎉",
             "https://a.example/a|b",
         ] {
@@ -554,6 +575,9 @@ mod tests {
     #[test]
     fn quote_or_dash_after_an_address_ends_it() {
         for line in [
+            "<loc>https://a.example/x</loc>",
+            "*https://a.example/x*",
+            "(see *https://a.example/x*).",
             "“https://a.example/x”, he said",
             "‘https://a.example/x’",
             "`https://a.example/x`.",
@@ -623,7 +647,7 @@ mod tests {
         let line = format!("https://a.example/{}", ")".repeat(50_000));
         let started = std::time::Instant::now();
         let found = addresses_in(&line);
-        assert_eq!(found, [(0..18, "https://a.example/".to_string())]);
+        assert_eq!(found, [(0..18, Some("https://a.example/".to_string()))]);
         // Much longer, if every bracket is compared with all others.
         assert!(started.elapsed().as_secs() < 5);
     }
@@ -633,7 +657,7 @@ mod tests {
         let mut buffer = Buffer::with_lines(["plain bold  "]);
         buffer.set_style(Rect::new(6, 0, 4, 1), Modifier::BOLD);
         let mut marks = Links::default();
-        marks.add(&buffer, buffer.area, &(0..10), "https://a.example");
+        marks.add(&buffer, buffer.area, &(0..10), Some("https://a.example"));
         marks.mark(&mut buffer);
         let to = || "https://a.example".to_string();
         let wanted = [(to(), "plain ".to_string()), (to(), "bold".to_string())];
@@ -648,7 +672,7 @@ mod tests {
             let area = buffer.area;
             buffer.set_style(Rect::new(0, 0, 7, 1), Modifier::UNDERLINED);
             let mut links = Links::default();
-            links.add(&buffer, area, &linked, "https://a.example");
+            links.add(&buffer, area, &linked, Some("https://a.example"));
             links.mark(&mut buffer);
             buffer
         };

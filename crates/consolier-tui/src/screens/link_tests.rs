@@ -382,11 +382,11 @@ fn cut_values_of_a_form_open_in_full() {
 }
 
 #[test]
-fn markdown_link_after_an_emoji_is_on_its_own_text() {
-    for emoji in ["⚠️", "👨‍👩‍👧", "🇬🇷", "東"] {
-        let mut app = markdown(&format!("{emoji} see [docs](https://a.example/x) now"));
+fn markdown_link_after_an_unusual_character_is_on_its_own_text() {
+    for before in ["⚠️", "👨‍👩‍👧", "🇬🇷", "東", "لا"] {
+        let mut app = markdown(&format!("{before} see [docs](https://a.example/x) now"));
         let wanted = pairs(&[("docs", "https://a.example/x")]);
-        assert_eq!(links(&mut app, 60, 5), wanted, "{emoji}");
+        assert_eq!(links(&mut app, 60, 5), wanted, "{before}");
     }
 }
 
@@ -412,4 +412,33 @@ fn wrapped_text_of_a_run_opens_the_addresses_of_the_visible_lines() {
     assert_eq!(shown(&mut app), [to(1), to(1), to(2), to(2)]);
     press(&mut app, "G", 80, 7);
     assert_eq!(shown(&mut app), [to(38), to(38), to(39), to(39)]);
+}
+
+#[test]
+fn cut_markdown_address_that_is_not_a_link_stays_none() {
+    // One column is left at the end of the first line, and 東 needs two.
+    for end in ["?t=•••", "Hodgkin–Huxley", "{id}"] {
+        let text = json!(format!("https://a.example/東/{end}"));
+        for widget in ["markdown", "text"] {
+            let mut app = view(json!({"type": widget}), text.clone(), &[]);
+            assert_eq!(links(&mut app, 21, 8), [], "{widget} {end}");
+        }
+    }
+    let mut app = markdown("https://a.example/x\u{ad}y now");
+    assert_eq!(links(&mut app, 60, 5), []);
+}
+
+#[test]
+fn tab_in_the_help_of_a_form_does_not_join_its_words() {
+    let procedure = json!({
+        "name": "deploy",
+        "doc": "see https://a.example/x\t200 ok",
+        "params": [{"name": "first", "default": "x"}],
+        "steps": [{"exec": {"cmd": ["true"]}}],
+    });
+    let procedure = serde_json::from_value(procedure).unwrap();
+    let redact = Redactor::new(Vec::<String>::new());
+    let form = FormScreen::new(procedure, &Default::default(), &redact);
+    let mut app = showing(Screen::Form(form));
+    assert_eq!(addresses(&mut app, 80, 14), ["https://a.example/x"]);
 }

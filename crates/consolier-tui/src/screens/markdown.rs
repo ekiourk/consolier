@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use consolier_core::Redactor;
-use ratatui::buffer::Buffer;
+use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -25,7 +25,7 @@ pub struct Markdown {
     /// `items` wrapped to `width`.
     wrapped: Vec<Line<'static>>,
     /// The columns of the links in each wrapped line, and where they lead.
-    links: Vec<Vec<(Range<u16>, String)>>,
+    links: Vec<Vec<(Range<u16>, Option<String>)>>,
     width: Option<usize>,
 }
 
@@ -78,7 +78,7 @@ impl Markdown {
     pub fn find_links(&self, shown: Range<usize>, buffer: &Buffer, area: Rect, out: &mut Links) {
         for (row, links) in area.rows().zip(&self.links[shown]) {
             for (columns, address) in links {
-                out.add(buffer, row, columns, address);
+                out.add(buffer, row, columns, address.as_deref());
             }
         }
     }
@@ -99,7 +99,8 @@ pub struct Item {
 }
 
 /// Where links are in a line, in characters and in order, and where they lead.
-type ItemLinks = Vec<(Range<usize>, String)>;
+/// `None` is for an address that must not become a link.
+type ItemLinks = Vec<(Range<usize>, Option<String>)>;
 
 impl Item {
     /// Addresses in the text are links too, next to those from the markup.
@@ -248,15 +249,18 @@ fn list_marker(line: &str) -> Option<(String, &str)> {
 }
 
 /// A line and the columns of its links.
-type Wrapped = (Line<'static>, Vec<(Range<u16>, String)>);
+type Wrapped = (Line<'static>, Vec<(Range<u16>, Option<String>)>);
 
 /// Break an item at spaces, or inside a word that is wider than a line.
 pub fn wrap_item(item: &Item, width: usize) -> Vec<Wrapped> {
     // The links in some of the characters, which are drawn after a margin.
     let links = |chars: &[(char, Style)], part: Range<usize>, margin: usize| {
         let width = |part: Range<usize>| -> usize {
-            // Together: some characters change how wide the one before is.
-            data::width(&chars[part].iter().map(|(c, _)| c).collect::<String>())
+            // As they are drawn: an emoji can be several characters.
+            let text: String = chars[part].iter().map(|(c, _)| c).collect();
+            let text = Span::raw(text);
+            let drawn = text.styled_graphemes(Style::default());
+            drawn.map(|g| usize::from(g.symbol.cell_width())).sum()
         };
         let mut found = Vec::new();
         // How far the width is known.
@@ -395,7 +399,7 @@ impl Inline {
     }
 
     fn append(&mut self, other: Inline) {
-        let shift = |(at, address): (Range<usize>, String)| {
+        let shift = |(at, address): (Range<usize>, Option<String>)| {
             (at.start + self.length..at.end + self.length, address)
         };
         self.links.extend(other.links.into_iter().map(shift));
@@ -527,7 +531,7 @@ fn link_span(rest: &str, unclosed: &mut Unclosed) -> Option<Markup> {
     // There may be a title after the address.
     let target = url[..end].split_whitespace().next();
     shown.links = match target.and_then(links::web_address) {
-        Some(address) => vec![(0..shown.length, address)],
+        Some(address) => vec![(0..shown.length, Some(address))],
         None => Vec::new(),
     };
     Some((1 + close + 2 + end + 1, shown))

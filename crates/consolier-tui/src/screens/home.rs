@@ -6,6 +6,7 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
 
 use crate::app::Nav;
+use crate::data;
 use crate::theme;
 
 #[derive(Clone)]
@@ -176,7 +177,7 @@ impl HomeScreen {
             _ => String::new(),
         };
         frame.render_widget(
-            Paragraph::new(doc)
+            Paragraph::new(data::printable(&doc))
                 .wrap(Wrap { trim: false })
                 .block(Block::bordered()),
             right,

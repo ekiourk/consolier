@@ -304,7 +304,7 @@ impl FormScreen {
             doc_text
         };
         frame.render_widget(
-            Paragraph::new(doc_text)
+            Paragraph::new(data::printable(&doc_text))
                 .wrap(Wrap { trim: false })
                 .block(Block::bordered()),
             doc,
