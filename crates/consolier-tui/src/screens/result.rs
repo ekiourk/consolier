@@ -12,8 +12,6 @@ const MAX_ROWS: usize = 5000;
 const MAX_LINES: usize = 20_000;
 /// Nested objects with up to this many simple fields get a column for each.
 const MAX_SPREAD: usize = 3;
-/// A longer cell does not push other columns out of the pane.
-const MAX_CELL: usize = 30;
 
 /// The panel for a step's result; `None` if only its raw output makes sense.
 /// `kind` is the connector, `printed` what has arrived of what the step printed.
@@ -192,12 +190,13 @@ fn table(items: &[Value], fields: fn(&Value) -> Fields, redact: &Redactor) -> Op
             rows[row].push(cell);
         }
         names.push(name);
-        widths.push(width.clamp(1, MAX_CELL) as u16);
+        widths.push(width.max(1).try_into().unwrap_or(u16::MAX));
     }
     Some(Body::Table(TableBody {
         all_columns: names.len(),
         columns: names,
         widths,
+        drops_columns: true,
         all_rows: items.len(),
         note: None,
         rows,

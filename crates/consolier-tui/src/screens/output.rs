@@ -8,6 +8,7 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Cell, Gauge, Padding, Paragraph, Row, Table, TableState, Wrap};
 use serde_json::Value;
 
+use super::columns;
 use super::markdown::Markdown;
 use super::run::Scroll;
 use super::tree::Tree;
@@ -16,6 +17,9 @@ use crate::theme;
 
 /// As many columns as stay readable side by side.
 const MAX_COLUMNS: usize = 8;
+
+/// A longer cell does not push the columns after it out of the pane.
+const MAX_CELL: usize = 30;
 
 const MAX_FACT_LINES: usize = 3;
 
@@ -34,9 +38,10 @@ pub enum Body {
 pub struct TableBody {
     /// Empty for key/value pairs.
     pub columns: Vec<String>,
-    /// How wide each column wants to be. Those that do not fit are left out;
-    /// without widths, all columns share the pane.
+    /// How wide each column wants to be.
     pub widths: Vec<u16>,
+    /// Leave out the last columns when there is no room for all of them.
+    pub drops_columns: bool,
     /// How many columns the data has.
     pub all_columns: usize,
     pub rows: Vec<Vec<String>>,
@@ -229,7 +234,9 @@ pub fn select(
 
 impl TableBody {
     fn render(&mut self, frame: &mut Frame, area: Rect, block: Block, title: &str) {
-        let columns = &self.columns[..self.fitting(block.inner(area).width)];
+        let room = block.inner(area).width;
+        let columns = &self.columns[..self.fitting(room)];
+        let widths = columns::share(&self.widths[..columns.len()], room);
         let mut notes: Vec<String> = self.note.iter().map(|n| n.to_string()).collect();
         if self.all_columns > columns.len() {
             notes.push(format!("{} of {} columns", columns.len(), self.all_columns));
@@ -247,11 +254,13 @@ impl TableBody {
         let rows = self.rows.iter().map(|cells| {
             let shown = if pairs { cells.len() } else { columns.len() };
             Row::new(cells.iter().take(shown).enumerate().map(|(i, text)| {
+                if !pairs {
+                    return Cell::from(columns::cut(text, widths[i]));
+                }
                 let cell = Cell::from(text.as_str());
-                if pairs && i == 0 {
-                    cell.style(theme::title_style())
-                } else {
-                    cell
+                match i {
+                    0 => cell.style(theme::title_style()),
+                    _ => cell,
                 }
             }))
         });
@@ -259,15 +268,9 @@ impl TableBody {
             Table::new(rows, [Constraint::Percentage(35), Constraint::Fill(1)])
                 .block(block.title(format!(" {title} ")))
         } else {
-            let header = columns.iter().map(|c| Cell::from(c.as_str()));
-            let widths: Vec<Constraint> = match self.widths.is_empty() {
-                true => vec![Constraint::Fill(1); columns.len()],
-                false => {
-                    let widths = self.widths.iter().take(columns.len());
-                    widths.map(|w| Constraint::Min(*w)).collect()
-                }
-            };
-            Table::new(rows, widths)
+            let names = columns.iter().zip(&widths);
+            let header = names.map(|(name, width)| Cell::from(columns::cut(name, *width)));
+            Table::new(rows, widths.iter().map(|w| Constraint::Length(*w)))
                 .header(Row::new(header).style(theme::title_style()))
                 .block(block.title(format!(" {title} ({count}) ")))
         };
@@ -277,12 +280,12 @@ impl TableBody {
 
     /// How many columns fit side by side, at least one.
     fn fitting(&self, width: u16) -> usize {
-        if self.widths.is_empty() {
+        if !self.drops_columns {
             return self.columns.len();
         }
         let mut left = width as usize + 1;
         let fits = self.widths.iter().take(MAX_COLUMNS).take_while(|w| {
-            let needed = **w as usize + 1;
+            let needed = usize::from(**w).min(MAX_CELL) + 1;
             let fits = needed <= left;
             left = left.saturating_sub(needed);
             fits
@@ -348,12 +351,15 @@ fn body(spec: &OutputSpec, report: &Report, redact: &Redactor) -> Result<Body, S
             if rows.is_empty() {
                 return Err(empty());
             }
+            let columns = masked(columns);
+            // A cell can hold a whole object, with its keys.
+            let rows: Vec<Vec<String>> = rows.into_iter().map(masked).collect();
             Body::Table(TableBody {
-                columns: masked(columns),
+                widths: columns::all_wanted(&columns, &rows),
+                columns,
                 all_columns,
                 all_rows: rows.len(),
-                // A cell can hold a whole object, with its keys.
-                rows: rows.into_iter().map(masked).collect(),
+                rows,
                 state: TableState::default().with_selected(0),
                 ..TableBody::default()
             })

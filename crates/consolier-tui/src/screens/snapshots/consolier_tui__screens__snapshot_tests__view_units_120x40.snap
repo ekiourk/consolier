@@ -3,10 +3,10 @@ source: crates/consolier-tui/src/screens/snapshot_tests.rs
 expression: "render(120, 40, |f| screen.render(f))"
 ---
 ┌ units | .json (3/3) ─────────────────────────────────────────────────┐┌ units | .json[$selected] ────────────────────┐
-│unit                    active                 description            ││active           active                       │
-│sshd.service            active                 OpenSSH server         ││description      OpenSSH server               │
-│nginx.service           failed                 Web server             ││unit             sshd.service                 │
-│cron.service            active                 Scheduler              ││                                              │
+│unit                      active             description              ││active           active                       │
+│sshd.service              active             OpenSSH server           ││description      OpenSSH server               │
+│nginx.service             failed             Web server               ││unit             sshd.service                 │
+│cron.service              active             Scheduler                ││                                              │
 │                                                                      ││                                              │
 │                                                                      ││                                              │
 │                                                                      ││                                              │

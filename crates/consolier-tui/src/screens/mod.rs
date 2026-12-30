@@ -1,3 +1,4 @@
+pub mod columns;
 pub mod form;
 #[cfg(test)]
 mod headless_only_tests;
