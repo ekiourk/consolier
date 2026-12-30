@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **`consolier validate` warns about actions that never run**, as their key is
+  `j`, `k`, `q` or `?`, is not a single character, or belongs to an earlier
+  action of the same view.
+
 ## 1.0.0-rc.5 (2026-12-30)
 
 Changes since 1.0.0-rc.4.

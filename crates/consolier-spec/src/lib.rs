@@ -12,7 +12,9 @@ mod validate;
 pub use duration::{HumanDuration, Refresh};
 pub use load::{Deck, LoadError, LoadedSection, deck_from_files, load_deck, resolve_profile};
 pub use model::*;
-pub use validate::{Diagnostic, OUTPUT_WIDGETS, Severity, validate, widget_from_exprs};
+pub use validate::{
+    Diagnostic, OUTPUT_WIDGETS, Severity, unreachable_action, validate, widget_from_exprs,
+};
 
 /// JSON Schema for `deck.yaml`.
 pub fn deck_schema() -> schemars::Schema {

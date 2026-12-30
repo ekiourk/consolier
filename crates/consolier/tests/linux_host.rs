@@ -24,10 +24,12 @@ fn shipped_decks_leave_the_keys_of_the_views_alone() {
     let mut actions = 0;
     for entry in std::fs::read_dir(decks).unwrap() {
         let deck = consolier::validate_deck(&entry.unwrap().path(), None).unwrap();
+        let found: Vec<String> = deck.diagnostics.iter().map(|d| d.to_string()).collect();
+        assert_eq!(found, [""; 0]);
         let deck = deck.deck;
         for view in deck.sections.iter().flat_map(|s| &s.section.views) {
             for action in &view.actions {
-                let taken = ["r", "/", "s", "S", "j", "k", "q"].contains(&&action.key[..]);
+                let taken = ["r", "/", "s", "S"].contains(&&action.key[..]);
                 assert!(
                     !taken,
                     "{}: {} runs {}",

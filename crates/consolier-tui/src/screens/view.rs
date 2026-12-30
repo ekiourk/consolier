@@ -272,13 +272,11 @@ impl ViewScreen {
         if self.tab_count > 0 {
             keys.push(Key::new("tab", "tab next tab", "Go to the next tab"));
         }
-        // Only those that `on_key` gets to.
-        let mut taken = vec!["j", "k", "q", "?"];
-        for action in &self.view.actions {
-            if action.key.chars().count() != 1 || taken.contains(&action.key.as_str()) {
+        let actions = &self.view.actions;
+        for (i, action) in actions.iter().enumerate() {
+            if consolier_spec::unreachable_action(actions, i).is_some() {
                 continue;
             }
-            taken.push(&action.key);
             let short = format!("{} {}", action.key, action.run);
             let doc = doc(&action.run).unwrap_or_default();
             let does = match doc.lines().next() {
