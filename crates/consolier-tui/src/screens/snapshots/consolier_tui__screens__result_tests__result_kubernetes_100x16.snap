@@ -1,0 +1,20 @@
+---
+source: crates/consolier-tui/src/screens/result_tests.rs
+expression: run.shown()
+---
+┌ check — OK (0.01s) ──────────────────┐┌ s: result (1) ───────────────────────────────────────────┐
+│OK    s  1 item · 2ms                 ││name         namespace   status       created             │
+│                                      ││web-1        shop        Running      2026-12-01T10:00:00Z│
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+│                                      ││                                                          │
+└──────────────────────────────────────┘└──────────────────────────────────────────────────────────┘
+ esc back   ←→ steps   jk scroll   r raw   params: {}

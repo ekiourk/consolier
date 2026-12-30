@@ -1,0 +1,231 @@
+//! How the run screen shows step results of different shapes.
+
+use consolier_core::Verdict;
+use ratatui::crossterm::event::KeyCode;
+use serde_json::{Value, json};
+
+use super::run_tests::{Run, assert_shows, ok};
+
+const RAW: KeyCode = KeyCode::Char('r');
+
+/// A finished run of one step called `s` that printed nothing.
+fn finished(call: Value, result: Value) -> Run {
+    let mut step = call;
+    step["id"] = json!("s");
+    Run::new(json!([step]), json!([]), &[], &[ok(result)])
+}
+
+fn http(body: Value) -> Run {
+    let result = json!({"success": true, "status": 200, "duration_ms": 14, "error": null,
+        "json": body, "text": body.to_string()});
+    finished(json!({"http": {"url": "http://host"}}), result)
+}
+
+/// One `exec` step that printed `line`, which was parsed as `parsed`.
+fn exec(verdict: Verdict, line: &str, parsed: Value, stderr: &str) -> Run {
+    let steps = json!([{"id": "s", "exec": {"cmd": ["x"]}}]);
+    let result = json!({"success": verdict == Verdict::Ok, "exit_code": 0,
+        "stdout": line, "stderr": stderr, "json": parsed});
+    let mut lines = vec![(0, line)];
+    if !stderr.is_empty() {
+        lines.push((0, stderr));
+    }
+    Run::new(steps, json!([]), &lines, &[(verdict, None, result)])
+}
+
+#[test]
+fn http_list_is_a_table_under_the_status() {
+    let mut run = http(json!({"total": 2, "data": [
+        {"id": "small", "status": {"value": "ready"}},
+        {"id": "large", "status": {"value": "loading"}},
+    ]}));
+    insta::assert_snapshot!("result_http_100x16", run.shown());
+}
+
+#[test]
+fn http_body_that_is_not_json_is_text() {
+    let result = json!({"success": true, "status": 200, "duration_ms": 3,
+        "json": null, "text": "all good\nbye"});
+    let mut run = finished(json!({"http": {"url": "http://host"}}), result);
+    assert_shows(&mut run, &["│HTTP 200 · 3ms", "│all good ", "│bye "]);
+}
+
+#[test]
+fn http_without_a_body_says_so() {
+    let result = json!({"success": true, "status": 204, "duration_ms": 3,
+        "json": null, "text": ""});
+    let mut run = finished(json!({"http": {"url": "http://host"}}), result);
+    assert_shows(&mut run, &["│HTTP 204 · 3ms", "│the body is empty"]);
+}
+
+#[test]
+fn sql_rows_are_a_table() {
+    let result = json!({"success": true, "row_count": 1, "rows": [{"lag": 7, "node": "db1"}]});
+    let mut run = finished(json!({"sql": {"conn": "db", "query": "q"}}), result);
+    assert_shows(
+        &mut run,
+        &["s: result (1)", "│lag ", "node ", "│7 ", "db1 "],
+    );
+}
+
+#[test]
+fn sql_without_rows_says_so() {
+    let result = json!({"success": true, "row_count": 0, "rows": []});
+    let mut run = finished(json!({"sql": {"conn": "db", "query": "q"}}), result);
+    assert_shows(&mut run, &["│no rows"]);
+}
+
+#[test]
+fn kubernetes_list_shows_what_identifies_an_object() {
+    let pod = json!({"kind": "Pod", "metadata": {"name": "web-1", "namespace": "shop",
+        "creationTimestamp": "2026-12-01T10:00:00Z", "uid": "u-1"},
+        "status": {"phase": "Running"}});
+    let call = json!({"kubernetes": {"op": "list", "kind": "Pod"}});
+    let result = json!({"success": true, "count": 1, "items": [pod]});
+    let mut run = finished(call, result);
+    insta::assert_snapshot!("result_kubernetes_100x16", run.shown());
+}
+
+#[test]
+fn kubernetes_table_starts_with_the_name() {
+    let pod = json!({"metadata": {"name": "web-1", "creationTimestamp": "2026-12-01T10:00:00Z"}});
+    let call = json!({"kubernetes": {"op": "list", "kind": "Pod"}});
+    let mut run = finished(call, json!({"success": true, "items": [pod]}));
+    assert_shows(&mut run, &["││name ", "││web-1 "]);
+}
+
+#[test]
+fn kubernetes_list_without_objects_says_so() {
+    let call = json!({"kubernetes": {"op": "list", "kind": "Pod"}});
+    let mut run = finished(call, json!({"success": true, "count": 0, "items": []}));
+    assert_shows(&mut run, &["│no rows"]);
+}
+
+#[test]
+fn nested_object_is_a_tree() {
+    let mut run = http(json!({"db": {"pool": {"used": 3}}}));
+    assert_shows(&mut run, &["│▸ db", "│  ▸ pool", "│    used: 3"]);
+}
+
+#[test]
+fn transformed_result_is_shown_by_its_own_shape() {
+    // It has a `status`, but no longer the one of the response.
+    let call = json!({"http": {"url": "http://host"}, "transform": ".x"});
+    let mut run = finished(call, json!({"status": 7, "json": "text"}));
+    assert_shows(&mut run, &["│status ", "│json "]);
+    assert!(!run.shown().contains("HTTP 7"));
+}
+
+#[test]
+fn raw_json_can_be_shown_and_left_again() {
+    let run = http(json!({"color": "red"}));
+    let mut run = run.press(&[RAW]);
+    assert_shows(&mut run, &["\"color\": \"red\"", "r formatted"]);
+    let mut run = run.press(&[RAW]);
+    assert_shows(&mut run, &["│color ", "r raw"]);
+    assert!(!run.shown().contains("\"color\""));
+}
+
+#[test]
+fn printed_json_is_shown_by_its_shape() {
+    let mut run = exec(Verdict::Ok, r#"[{"a":1}]"#, json!([{"a": 1}]), "");
+    assert_shows(&mut run, &["s: result (1)", "│a "]);
+    let mut run = run.press(&[RAW]);
+    assert_shows(&mut run, &["s: output (1 lines)", r#"[{"a":1}]"#]);
+}
+
+#[test]
+fn printed_text_stays_as_it_is() {
+    let mut run = exec(Verdict::Ok, "done", Value::Null, "");
+    assert_shows(&mut run, &["│done"]);
+    assert!(!run.shown().contains("r raw"));
+}
+
+#[test]
+fn json_printed_next_to_an_error_message_stays_as_it_is() {
+    let mut run = exec(Verdict::Ok, r#"{"a":1}"#, json!({"a": 1}), "deprecated!");
+    assert_shows(&mut run, &[r#"{"a":1}"#, "deprecated!"]);
+}
+
+#[test]
+fn failed_step_starts_with_its_raw_output() {
+    let mut run = exec(Verdict::Fail, r#"{"a":1}"#, json!({"a": 1}), "");
+    assert_shows(&mut run, &[r#"{"a":1}"#, "r formatted"]);
+}
+
+#[test]
+fn table_shows_only_columns_that_fit_and_says_so() {
+    let long = "x".repeat(25);
+    let mut run = http(json!([{"a": long, "b": long, "c": long}]));
+    assert_shows(&mut run, &["2 of 3 columns"]);
+}
+
+#[test]
+fn columns_that_identify_a_row_come_first() {
+    let row = json!({"company": {"motto": "m"}, "email": "e", "id": 1, "name": "n"});
+    let shown = http(json!([row])).shown();
+    assert!(shown.contains("││id "), "{shown}");
+    let at = |column: &str| shown.find(column);
+    assert!(at("││id ") < at("name "), "{shown}");
+    assert!(at("name ") < at("email "), "{shown}");
+    assert!(at("email ") < at("company.motto "), "{shown}");
+}
+
+#[test]
+fn nested_values_come_after_the_simple_columns() {
+    let mut run = http(json!([{"a": {"b": {"c": 1}}, "name": "n"}]));
+    let shown = run.shown();
+    let header = shown.lines().find(|l| l.contains("name")).unwrap();
+    assert!(header.find("name") < header.rfind("a "), "{shown}");
+}
+
+#[test]
+fn long_table_is_cut_and_says_so() {
+    let rows: Vec<Value> = (0..5001).map(|n| json!({"n": n})).collect();
+    let mut run = http(json!(rows));
+    assert_shows(&mut run, &["first 5000 of 5001 rows"]);
+}
+
+#[test]
+fn table_can_be_scrolled() {
+    let rows: Vec<Value> = (0..50).map(|n| json!({"n": format!("row-{n}")})).collect();
+    let mut run = http(json!(rows)).press(&[KeyCode::Char('G')]);
+    assert_shows(&mut run, &["│row-49 "]);
+}
+
+#[test]
+fn text_under_a_status_can_be_scrolled_to_its_end() {
+    let text: Vec<String> = (0..50).map(|n| format!("line-{n}")).collect();
+    let result = json!({"success": true, "status": 200, "json": null, "text": text.join("\n")});
+    let run = finished(json!({"http": {"url": "http://host"}}), result);
+    let mut run = run.press(&[KeyCode::Char('G')]);
+    assert_shows(&mut run, &["HTTP 200", "line-49"]);
+}
+
+/// An HTTP body shown while `hunter2` is a secret.
+fn with_secret(body: Value) -> String {
+    let steps = json!([{"id": "s", "http": {"url": "http://host"}}]);
+    let result = json!({"success": true, "status": 200, "json": body, "text": ""});
+    Run::masking(&["hunter2"], steps, json!([]), &[], &[ok(result)]).shown()
+}
+
+#[test]
+fn secret_column_names_are_masked() {
+    let shown = with_secret(json!([{"hunter2": 1, "in": {"hunter2": 2}}]));
+    assert!(shown.contains("in.•••"), "{shown}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+}
+
+#[test]
+fn secret_key_inside_a_cell_is_masked() {
+    let shown = with_secret(json!([{"a": 1, "b": {"c": {"hunter2": 2}}}]));
+    assert!(shown.contains("•••"), "{shown}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+}
+
+#[test]
+fn secret_field_next_to_a_list_is_masked() {
+    let shown = with_secret(json!({"hunter2": 1, "data": [{"a": 1}]}));
+    assert!(shown.contains("•••: 1"), "{shown}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+}

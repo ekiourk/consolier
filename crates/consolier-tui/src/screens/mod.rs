@@ -4,6 +4,9 @@ mod headless_only_tests;
 pub mod help;
 pub mod home;
 pub mod output;
+pub mod result;
+#[cfg(test)]
+mod result_tests;
 pub mod run;
 #[cfg(test)]
 mod run_tests;

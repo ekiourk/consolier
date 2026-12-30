@@ -135,6 +135,11 @@ pub fn ratio(n: f64, max: f64) -> f64 {
     ratio.clamp(0.0, 1.0)
 }
 
+/// How many columns of the terminal a text takes.
+pub fn width(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
 /// Break a line into pieces that fit, at spaces where possible.
 pub fn wrap(line: &str, width: usize) -> Vec<String> {
     let mut pieces = Vec::new();

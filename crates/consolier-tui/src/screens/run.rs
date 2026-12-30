@@ -8,7 +8,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, Paragraph};
 use serde_json::Value;
 
-use super::output::OutputPanels;
+use super::output::{OutputPanels, Panel};
+use super::result;
 use crate::app::Nav;
 use crate::data::wrap;
 use crate::theme;
@@ -73,6 +74,10 @@ struct StepRow {
     report: Option<StepReport>,
     /// The result as indented JSON, shown for steps that print nothing.
     result: Vec<String>,
+    /// The result drawn by its shape.
+    formatted: Option<Panel>,
+    /// Show the printed lines or JSON although there is a formatted result.
+    raw: bool,
 }
 
 /// What the right-hand pane shows.
@@ -121,6 +126,8 @@ impl RunScreen {
                 lines: Vec::new(),
                 report: None,
                 result: Vec::new(),
+                formatted: None,
+                raw: false,
             })
             .collect();
         RunScreen {
@@ -165,6 +172,10 @@ impl RunScreen {
             let lines = json.lines().map(|l| self.redact.redact_str(l));
             row.result = lines.collect();
         }
+        let printed = !row.lines.is_empty();
+        row.formatted = result::panel(&row.name, row.kind, &report, printed, &self.redact);
+        // Why it failed may only be in what the formatted result leaves out.
+        row.raw = report.verdict.is_bad();
         row.report = Some(report);
     }
 
@@ -201,8 +212,22 @@ impl RunScreen {
         }
         let with_result = report.steps.iter().rfind(|s| !s.result.is_null());
         match with_result {
-            Some(step) if self.output.is_empty() => Shown::Step(step.index),
+            Some(step) if self.all_formatted() => Shown::Step(step.index),
             _ => Shown::Log,
+        }
+    }
+
+    /// Whether nothing was printed that is not also shown formatted.
+    fn all_formatted(&self) -> bool {
+        let mut steps = self.steps.iter();
+        steps.all(|s| s.lines.is_empty() || s.formatted.is_some())
+    }
+
+    /// The step whose formatted result is on screen.
+    fn formatted_step(&self) -> Option<usize> {
+        match self.shown() {
+            Shown::Step(i) if self.steps[i].formatted.is_some() && !self.steps[i].raw => Some(i),
+            _ => None,
         }
     }
 
@@ -252,6 +277,11 @@ impl RunScreen {
     fn scroll_by(&mut self, scroll: impl FnOnce(&mut Scroll, usize)) {
         if self.shown() == Shown::Output {
             self.panels.scroll(scroll);
+        } else if let Some(panel) = self
+            .formatted_step()
+            .and_then(|i| self.steps[i].formatted.as_mut())
+        {
+            panel.scroll(scroll);
         } else {
             let mut position = self.position();
             scroll(&mut position, self.text().len());
@@ -287,6 +317,15 @@ impl RunScreen {
                 Shown::Output => Shown::Log,
                 _ => self.overview(),
             }),
+            KeyCode::Char('r') => {
+                if let Shown::Step(i) = self.shown()
+                    && self.steps[i].formatted.is_some()
+                {
+                    self.steps[i].raw = !self.steps[i].raw;
+                    // Also keeps this step on screen when the run finishes.
+                    self.show(Shown::Step(i));
+                }
+            }
             KeyCode::Tab if self.shown() == Shown::Output => self.panels.focus_next(),
             _ => {}
         }
@@ -314,6 +353,14 @@ impl RunScreen {
             hints.push_str(match self.shown() {
                 Shown::Output => "   o raw output",
                 _ => "   o output",
+            });
+        }
+        if let Shown::Step(i) = self.shown()
+            && self.steps[i].formatted.is_some()
+        {
+            hints.push_str(match self.steps[i].raw {
+                true => "   r formatted",
+                false => "   r raw",
             });
         }
         if self.shown() == Shown::Output && self.panels.has_several() {
@@ -392,6 +439,13 @@ impl RunScreen {
                 return;
             }
             area = rest;
+        }
+        if let Some(panel) = self
+            .formatted_step()
+            .and_then(|i| self.steps[i].formatted.as_mut())
+        {
+            panel.render(frame, area, false);
+            return;
         }
         let text = self.text();
         let len = text.len();
