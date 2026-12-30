@@ -278,7 +278,8 @@ impl ViewScreen {
                 continue;
             }
             let short = format!("{} {}", action.key, action.run);
-            let doc = doc(&action.run).unwrap_or_default();
+            let own = action.doc.clone();
+            let doc = own.or_else(|| doc(&action.run)).unwrap_or_default();
             let does = match doc.lines().next() {
                 Some(first) => format!("{}: {first}", action.run),
                 None => action.run.clone(),

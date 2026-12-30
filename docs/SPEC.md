@@ -68,11 +68,12 @@ tree, and row-aware `actions`.
   `status` (`assert` jq over the sources object → OK/WARN/FAIL badge),
   `tabs` (`[{name, layout}]`).
 - actions: `{key, run: procedure-name, params: {k: "{{ row.field }}"},
-  confirm}`. Pressing the key opens the procedure's form, prefilled from the
+  confirm, doc}`. Pressing the key opens the procedure's form, prefilled from the
   selected row. The key is one character, and each action of a view needs its
   own. `j`, `k`, `q` and `?` always do what they do in every view, so
   `consolier validate` warns about an action on one of them. An action may take
-  `r`, `/`, `s` or `S`.
+  `r`, `/`, `s` or `S`. The `?` window shows the first line of `doc`, or of the
+  procedure's `doc` without one.
 
 A table column is the name of a field, or `{name, show}`, where `show` is one
 of:

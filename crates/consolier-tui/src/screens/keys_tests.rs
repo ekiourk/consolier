@@ -37,6 +37,7 @@ fn section() -> Value {
             "actions": [
                 {"key": "x", "run": "stop-unit"},
                 {"key": "R", "run": "restart-unit"},
+                {"key": "D", "run": "stop-unit", "doc": "For the night.\nNot for long."},
             ],
         }],
         "procedures": [
@@ -177,6 +178,14 @@ fn actions_of_a_view_are_explained_by_their_procedures() {
     assert!(!shown.contains("It may start again"), "{shown}");
     // This one has no description.
     assert!(line(&shown, " R ").contains("restart-unit"));
+}
+
+#[test]
+fn action_with_its_own_text_is_explained_by_that() {
+    let shown = press(&mut view(), KeyCode::Char('?'));
+    let action = line(&shown, " D ");
+    assert!(action.contains("stop-unit: For the night. "), "{action}");
+    assert!(!shown.contains("Not for long"), "{shown}");
 }
 
 #[test]
