@@ -178,6 +178,22 @@ pub fn source_error(value: &Value) -> Option<String> {
     }
 }
 
+/// The lowest and highest value on a chart's axis, with some space around the
+/// line. It goes below zero only if a value does.
+pub fn chart_range(series: &[f64]) -> (f64, f64) {
+    let Some(low) = series.iter().copied().reduce(f64::min) else {
+        return (0.0, 1.0);
+    };
+    let high = series.iter().copied().fold(low, f64::max);
+    let space = ((high - low) * 0.1).max(0.1);
+    let bottom = if low < 0.0 {
+        low - space
+    } else {
+        (low - space).max(0.0)
+    };
+    (bottom, high + space)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,5 +223,28 @@ mod tests {
     fn gauge_without_a_range_is_empty() {
         // 0 / 0 is NaN, which the gauge widget panics on.
         assert_eq!(ratio(0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn chart_has_space_around_its_line() {
+        assert_eq!(chart_range(&[200.0, 100.0, 150.0]), (90.0, 210.0));
+    }
+
+    #[test]
+    fn chart_of_counts_does_not_go_below_zero() {
+        // A tenth of the distance would be 240 below the lowest value.
+        assert_eq!(chart_range(&[2406.0, 6.0]), (0.0, 2646.0));
+        assert_eq!(chart_range(&[0.0]), (0.0, 0.1));
+    }
+
+    #[test]
+    fn chart_with_negative_values_has_space_below_them() {
+        assert_eq!(chart_range(&[-10.0, 10.0]), (-12.0, 12.0));
+    }
+
+    #[test]
+    fn chart_without_values_has_a_range() {
+        let (low, high) = chart_range(&[]);
+        assert!(low < high);
     }
 }
