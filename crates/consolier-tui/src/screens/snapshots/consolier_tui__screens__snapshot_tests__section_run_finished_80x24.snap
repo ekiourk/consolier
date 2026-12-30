@@ -25,4 +25,4 @@ expression: "render(80, 24, |f| screen.render(f))"
 │                            ││                                                │
 │                            ││                                                │
 └────────────────────────────┘└────────────────────────────────────────────────┘
- esc back   e export markdown
+ ? keys   esc back   jk scroll   e export markdown

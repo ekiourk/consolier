@@ -5,6 +5,7 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, List, ListItem, Paragraph};
 
+use super::keys::{self, Key};
 use crate::app::Nav;
 use crate::data;
 use crate::theme;
@@ -48,6 +49,25 @@ impl SectionRunScreen {
     pub fn on_done(&mut self, report: SectionReport) {
         self.report = Some(report);
         self.current = None;
+    }
+
+    pub fn keys(&self) -> Vec<Key> {
+        let mut keys = vec![
+            match self.report {
+                None => Key::new("esc q", "esc cancel", "Cancel the run and go back"),
+                Some(_) => Key::new("esc q", "esc back", "Go back"),
+            },
+            Key::new("↑ ↓ j k", "jk scroll", "Scroll the output"),
+            Key::new("end G", "", "Go to the end of the output and follow it"),
+        ];
+        if self.report.is_some() {
+            keys.push(Key::new(
+                "e",
+                "e export markdown",
+                "Write the report to a file",
+            ));
+        }
+        keys
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
@@ -130,20 +150,13 @@ impl SectionRunScreen {
 
         let status = match (&self.report, &self.exported) {
             (_, Some(path)) => format!("exported: {path}"),
-            (Some(_), None) => "e export markdown".into(),
+            (Some(_), None) => String::new(),
             (None, None) => "destructive procedures are skipped in run-all".into(),
         };
         super::hint_bar(
             frame,
             bar,
-            &format!(
-                " esc {}   {status}",
-                if self.report.is_none() {
-                    "cancel"
-                } else {
-                    "back"
-                }
-            ),
+            &format!("{}   {status}", keys::bar("?", &self.keys())),
         );
     }
 }

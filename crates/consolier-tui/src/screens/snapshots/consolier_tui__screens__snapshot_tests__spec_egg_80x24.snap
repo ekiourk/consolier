@@ -25,4 +25,4 @@ expression: "render(80, 24, |f| super::render(&mut app, f))"
 │      children:                                                               │
 │        - size: "60%"                                                         │
 └──────────────────────────────────────────────────────────────────────────────┘
- jk scroll   g/G top/bottom   esc back   (you found it)
+ ? keys   jk scroll   g/G top/bottom   esc back   (you found it)

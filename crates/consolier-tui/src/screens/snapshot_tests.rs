@@ -848,7 +848,9 @@ fn question_mark_opens_help_except_while_typing() {
         events_tx,
     );
 
-    // On home, `?` opens the manual; `?` again closes it.
+    // On home, `?` shows the keys, then the manual, and then closes it.
+    app.on_key(KeyEvent::from(KeyCode::Char('?')));
+    assert!(app.keys_window.is_some() && app.screens.len() == 1);
     app.on_key(KeyEvent::from(KeyCode::Char('?')));
     assert!(
         matches!(app.screens.last(), Some(Screen::Help(_))),
@@ -864,7 +866,7 @@ fn question_mark_opens_help_except_while_typing() {
     app.open_form("restart-unit", &Default::default());
     app.on_key(KeyEvent::from(KeyCode::Char('?')));
     assert!(
-        matches!(app.screens.last(), Some(Screen::Form(_))),
+        matches!(app.screens.last(), Some(Screen::Form(_))) && app.keys_window.is_none(),
         "? while typing must stay in the form"
     );
 }
@@ -1260,7 +1262,7 @@ fn key_bar_names_only_the_keys_that_still_do_what_it_says() {
         let shown = render(100, 10, |f| screen.render(f));
         shown.trim_end().lines().last().unwrap().trim().to_string()
     };
-    let always = "esc back   jk move";
+    let always = "? keys   esc back   jk move";
     assert_eq!(
         bar(&[]),
         format!("{always}   r refresh   / filter   s/S sort")

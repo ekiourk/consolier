@@ -25,4 +25,4 @@ expression: "render(80, 24, |f| screen.render(f))"
 │                              ││log line 020                                  │
 │                              ││log line 021                                  │
 └──────────────────────────────┘└──────────────────────────────────────────────┘
- esc cancel   ←→ steps   jk scroll   params: {}
+ ? keys   esc cancel   ←→ steps   jk scroll   params: {}

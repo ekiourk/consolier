@@ -5,6 +5,9 @@ mod headless_only_tests;
 pub mod help;
 pub mod home;
 pub mod json;
+pub mod keys;
+#[cfg(test)]
+mod keys_tests;
 #[cfg(test)]
 mod link_tests;
 pub mod markdown;
@@ -67,6 +70,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     if app.logs_open {
         render_log_drawer(app, frame);
     }
+    keys::render(app, frame);
     links.mark(frame.buffer_mut());
 }
 

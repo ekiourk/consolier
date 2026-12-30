@@ -25,4 +25,4 @@ expression: "render(80, 24, |f| screen.render(f))"
 │unit: choice, required, options are fetched live                              │
 │(no description in the deck — add `doc:` to this param)                       │
 └──────────────────────────────────────────────────────────────────────────────┘
- type into the highlighted field   ↑↓ switch   enter run   esc back   ✗ fill the
+ F1 keys   ✗ fill the required fields first (just type)   type into the highligh

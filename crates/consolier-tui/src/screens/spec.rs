@@ -8,6 +8,7 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph};
 
+use super::keys::{self, Key};
 use crate::app::Nav;
 use crate::data;
 use crate::theme;
@@ -82,6 +83,15 @@ impl SpecScreen {
         }
     }
 
+    pub fn keys(&self) -> Vec<Key> {
+        vec![
+            Key::new("↑ ↓ j k", "jk scroll", "Scroll"),
+            Key::new("home g", "g/G top/bottom", "Go to the top"),
+            Key::new("end G", "", "Go to the end"),
+            Key::new("esc q", "esc back", "Go back"),
+        ]
+    }
+
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => Nav::Back,
@@ -147,7 +157,7 @@ impl SpecScreen {
         super::hint_bar(
             frame,
             bar,
-            " jk scroll   g/G top/bottom   esc back   (you found it)",
+            &format!("{}   (you found it)", keys::bar("?", &self.keys())),
         );
     }
 }

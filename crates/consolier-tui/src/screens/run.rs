@@ -9,6 +9,7 @@ use ratatui::widgets::{Block, List, ListItem, Paragraph};
 use serde_json::Value;
 use std::borrow::Cow;
 
+use super::keys::{self, Key};
 use super::output::{Body, OutputPanels, Panel};
 use super::tree::Tree;
 use super::{json, result};
@@ -336,6 +337,45 @@ impl RunScreen {
         }
     }
 
+    pub fn keys(&self) -> Vec<Key> {
+        let mut keys = vec![
+            match self.report {
+                None => Key::new("esc q", "esc cancel", "Cancel the run and go back"),
+                Some(_) => Key::new("esc q", "esc back", "Go back"),
+            },
+            Key::new("← → h l", "←→ steps", "Show the result of another step"),
+            Key::new("↑ ↓ j k", "jk scroll", "Scroll"),
+            Key::new("home g", "", "Go to the top"),
+            Key::new("end G", "", "Go to the end"),
+        ];
+        let shown = self.shown();
+        if !self.panels.is_empty() {
+            keys.push(match shown {
+                Shown::Output => Key::new("o", "o raw output", "Show everything that was printed"),
+                _ => Key::new("o", "o output", "Show the output of the procedure"),
+            });
+        }
+        let mut is_tree = shown == Shown::Output && self.panels.is_tree();
+        if let Shown::Step(i) = shown
+            && let Some(panel) = &self.steps[i].formatted
+        {
+            let raw = self.steps[i].raw;
+            is_tree = !raw && matches!(panel.body, Body::Tree(_));
+            keys.push(match raw {
+                true => Key::new("r", "r formatted", "Show the result as a table or tree"),
+                false => Key::new("r", "r raw", "Show the result as it was printed"),
+            });
+        }
+        if is_tree {
+            let does = "Fold or unfold the selected branch";
+            keys.push(Key::new("enter", "enter fold", does));
+        }
+        if shown == Shown::Output && self.panels.has_several() {
+            keys.push(Key::new("tab", "tab next panel", "Go to the next panel"));
+        }
+        keys
+    }
+
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
         self.format_results();
         let last = self.steps.len().checked_sub(1);
@@ -400,30 +440,7 @@ impl RunScreen {
             self.render_text(frame, right);
         }
 
-        let mut hints = String::from(match self.report {
-            None => " esc cancel   ←→ steps   jk scroll",
-            Some(_) => " esc back   ←→ steps   jk scroll",
-        });
-        if !self.panels.is_empty() {
-            hints.push_str(match self.shown() {
-                Shown::Output => "   o raw output",
-                _ => "   o output",
-            });
-        }
-        if let Shown::Step(i) = self.shown()
-            && self.steps[i].formatted.is_some()
-        {
-            hints.push_str(match self.steps[i].raw {
-                true => "   r formatted",
-                false => "   r raw",
-            });
-        }
-        if self.tree().is_some() {
-            hints.push_str("   enter fold");
-        }
-        if self.shown() == Shown::Output && self.panels.has_several() {
-            hints.push_str("   tab next panel");
-        }
+        let hints = keys::bar("?", &self.keys());
         let reports = || self.steps.iter().filter_map(|s| s.report.as_ref());
         let msg = reports()
             .find(|r| r.verdict.is_bad())

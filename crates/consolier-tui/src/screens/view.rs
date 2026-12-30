@@ -12,6 +12,7 @@ use ratatui::widgets::{Block, Cell, Gauge, Paragraph, Row, Table, TableState, Wr
 use serde_json::Value;
 
 use super::columns;
+use super::keys::{self, Key};
 use super::markdown::Markdown;
 use crate::app::Nav;
 use crate::data;
@@ -212,6 +213,74 @@ impl ViewScreen {
         self.view.actions.iter().any(|a| a.key == key)
     }
 
+    /// `doc` gives the description of a procedure.
+    pub fn keys(&self, doc: impl Fn(&str) -> Option<String>) -> Vec<Key> {
+        if self.filter_editing {
+            return vec![
+                Key::new(
+                    "",
+                    "type to filter",
+                    "Type to show only the rows with this text",
+                ),
+                Key::new(
+                    "enter",
+                    "enter keep",
+                    "Keep the filter and go back to the rows",
+                ),
+                Key::new("esc", "esc clear", "Clear the filter"),
+            ];
+        }
+        let mut keys = match self.filter.is_empty() {
+            true => vec![Key::new("esc q", "esc back", "Go back")],
+            false => vec![
+                Key::new("esc", "esc clear filter", "Clear the filter"),
+                Key::new("q", "", "Go back"),
+            ],
+        };
+        let has_rows = !self.table_items.is_empty();
+        if has_rows {
+            keys.push(Key::new("↑ ↓ j k", "jk move", "Select another row"));
+        }
+        if !self.is_action('r') {
+            // As wide as the other, so that the bar does not move.
+            let short = if self.fetching {
+                "⟳ refresh"
+            } else {
+                "r refresh"
+            };
+            keys.push(Key::new("r", short, "Fetch the data again now"));
+        }
+        if self.filterable && !self.is_action('/') {
+            keys.push(Key::new(
+                "/",
+                "/ filter",
+                "Show only the rows with some text",
+            ));
+        }
+        // `S` only turns around what `s` has sorted.
+        if has_rows && !self.is_action('s') {
+            let turns = !self.is_action('S');
+            let short = if turns { "s/S sort" } else { "s sort" };
+            keys.push(Key::new("s", short, "Sort by the next column"));
+            if turns {
+                keys.push(Key::new("S", "", "Sort the other way around"));
+            }
+        }
+        if self.tab_count > 0 {
+            keys.push(Key::new("tab", "tab next tab", "Go to the next tab"));
+        }
+        for action in &self.view.actions {
+            let short = format!("{} {}", action.key, action.run);
+            let doc = doc(&action.run).unwrap_or_default();
+            let does = match doc.lines().next() {
+                Some(first) => format!("{}: {first}", action.run),
+                None => action.run.clone(),
+            };
+            keys.push(Key::new(&action.key, &short, &does));
+        }
+        keys
+    }
+
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
         if self.filter_editing {
             match key.code {
@@ -310,24 +379,8 @@ impl ViewScreen {
         self.links = Links::default();
         self.render_node(&layout, frame, main, &mut first_table);
 
-        let mut hints = String::from(" esc back   jk move");
-        if !self.is_action('r') {
-            hints.push_str("   r refresh");
-        }
-        if self.filterable && !self.is_action('/') {
-            hints.push_str("   / filter");
-        }
-        // `S` only turns around what `s` has sorted.
-        if !self.table_items.is_empty() && !self.is_action('s') {
-            hints.push_str(match self.is_action('S') {
-                true => "   s sort",
-                false => "   s/S sort",
-            });
-        }
-        for a in &self.view.actions {
-            hints.push_str(&format!("   {} {}", a.key, a.run));
-        }
-        if self.fetching {
+        let mut hints = keys::bar("?", &self.keys(|_| None));
+        if self.fetching && self.is_action('r') {
             hints.push_str("   ⟳ refreshing…");
         }
         super::hint_bar(frame, bar, &hints);
