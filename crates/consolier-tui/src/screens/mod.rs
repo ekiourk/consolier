@@ -4,6 +4,7 @@ mod headless_only_tests;
 pub mod help;
 pub mod home;
 pub mod json;
+pub mod markdown;
 pub mod output;
 pub mod result;
 #[cfg(test)]

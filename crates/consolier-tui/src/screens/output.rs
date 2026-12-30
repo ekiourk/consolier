@@ -8,6 +8,7 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Cell, Gauge, Padding, Paragraph, Row, Table, TableState, Wrap};
 use serde_json::Value;
 
+use super::markdown::Markdown;
 use super::run::Scroll;
 use super::tree::Tree;
 use crate::data;
@@ -25,6 +26,7 @@ pub enum Body {
     Tree(Tree),
     Lines(Vec<String>, Scroll),
     Prose(Prose),
+    Markdown(Markdown, Scroll),
     Gauge(f64),
 }
 
@@ -123,6 +125,7 @@ impl Panel {
         match &mut self.body {
             Body::Lines(lines, position) => scroll(position, lines.len()),
             Body::Prose(text) => scroll(&mut text.scroll, text.wrapped.len()),
+            Body::Markdown(text, position) => scroll(position, text.len()),
             Body::Table(TableBody { rows, state, .. }) => {
                 let selected = select(state.selected(), rows.len(), scroll);
                 state.select(Some(selected));
@@ -181,6 +184,12 @@ impl Panel {
                     Paragraph::new(text.wrapped[shown].join("\n")).block(block.title(title)),
                     area,
                 );
+            }
+            Body::Markdown(text, scroll) => {
+                let lines = text.lines(inner.width as usize);
+                let shown = scroll.window(lines.len(), visible);
+                let block = block.title(format!(" {title} "));
+                frame.render_widget(Paragraph::new(lines[shown].to_vec()).block(block), area);
             }
             Body::Gauge(percent) => frame.render_widget(
                 Gauge::default()
@@ -354,6 +363,13 @@ fn body(spec: &OutputSpec, report: &Report, redact: &Redactor) -> Result<Body, S
             Body::Tree(tree) if tree.is_empty() => return Err(empty()),
             tree => tree,
         },
+        "markdown" => {
+            let text = Markdown::from_value(&value, redact);
+            if text.is_empty() {
+                return Err(empty());
+            }
+            Body::Markdown(text, Scroll::Top)
+        }
         widget => {
             let lines = masked(data::as_lines(&value));
             if lines.is_empty() {

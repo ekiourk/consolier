@@ -11,6 +11,9 @@
   raw output, with JSON in color. Branches of a tree can be folded with enter.
   The step list also says what each step found and how long it took, such as
   `HTTP 200 · 2ms`.
+- **The `markdown` widget draws Markdown**: headings, lists, tables, code, bold
+  and links. It used to show the plain text. The lines of a paragraph are now
+  joined; use `text` to keep them as they are.
 - `validate` warns about an `output` widget that cannot be shown there, such as
   `chart`.
 - **`headless_only: true` leaves a procedure out of the TUI menu.** It is for

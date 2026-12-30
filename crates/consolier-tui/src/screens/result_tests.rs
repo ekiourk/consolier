@@ -269,3 +269,42 @@ fn name_cut_off_at_the_edge_keeps_its_color() {
     let run = exec(Verdict::Ok, &line, json!({"a": "x", "last": 1}), "");
     assert_eq!(color_of(&mut run.press(&[RAW]), "\"la│"), Color::Cyan);
 }
+
+/// Declared output of the `markdown` widget for a step that returned `value`.
+fn markdown(value: Value) -> Run {
+    let steps = json!([{"id": "s", "http": {"url": "http://host"}}]);
+    let output = json!([{"widget": "markdown", "from": "s | .json"}]);
+    let result = json!({"json": value});
+    Run::masking(&["hunter2"], steps, output, &[], &[ok(result)])
+}
+
+#[test]
+fn markdown_output_is_drawn() {
+    let mut run = markdown(json!("# Title\n- one\n- **two**"));
+    assert_shows(&mut run, &["│Title ", "│  • one ", "│  • two "]);
+}
+
+#[test]
+fn markdown_output_can_be_scrolled_to_its_end() {
+    let items: Vec<String> = (0..50).map(|n| format!("- item-{n}")).collect();
+    let mut run = markdown(json!(items.join("\n"))).press(&[KeyCode::Char('G')]);
+    assert_shows(&mut run, &["• item-49"]);
+}
+
+#[test]
+fn markdown_output_masks_secrets() {
+    let mut run = markdown(json!("- **hunter2** and `hunter2`"));
+    assert_shows(&mut run, &["• ••• and •••"]);
+}
+
+#[test]
+fn data_in_a_markdown_panel_keeps_its_lines() {
+    let mut run = markdown(json!({"a": 1, "b": 2}));
+    assert_shows(&mut run, &["│  {", "\"a\": 1,", "\"b\": 2"]);
+}
+
+#[test]
+fn secret_key_in_a_markdown_panel_is_masked() {
+    let mut run = markdown(json!({"hunter2": 1}));
+    assert_shows(&mut run, &["\"•••\": 1"]);
+}
