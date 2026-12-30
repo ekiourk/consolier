@@ -17,6 +17,8 @@
 - **Table columns are as wide as their content needs**, so a long name is no
   longer cut while a short column has space to spare. A cell that is still cut
   ends in `…`.
+- **Large tables with a `highlight` are much faster**: its condition was
+  compiled again for every row each time the screen was drawn.
 - **jq says when a value is missing**, and what to write where that may happen.
   It used to say `cannot use null as iterable (array or object)`.
 - **Kubernetes errors say what went wrong**, such as `Connection refused`. They

@@ -445,6 +445,14 @@ impl ViewScreen {
                 let names = names.iter().zip(&widths);
                 let header = names.map(|(name, width)| Cell::from(columns::cut(name, *width)));
                 let header = Row::new(header).style(theme::title_style());
+                let condition = highlight
+                    .as_ref()
+                    .and_then(|h| Some((consolier_expr::Jq::new(&h.when).ok()?, &h.style)));
+                // The table scrolls to show the selected row, so only rows less
+                // than its height away can be on the screen.
+                let shown_at = if is_focus { self.selected() } else { 0 };
+                let height = area.height as usize;
+                let near = shown_at.saturating_sub(height)..=shown_at + height;
                 let rows: Vec<Row> = display_rows
                     .iter()
                     .enumerate()
@@ -462,12 +470,13 @@ impl ViewScreen {
                             }
                         });
                         let mut row = Row::new(cells);
-                        if let Some(h) = highlight
+                        if let Some((when, style)) = &condition
+                            && near.contains(&i)
                             && let Some(item) = items.get(i)
-                            && let Ok(out) = consolier_expr::jq_eval(&h.when, item)
+                            && let Ok(out) = when.run(item)
                             && matches!(out.first(), Some(v) if !v.is_null() && *v != Value::Bool(false))
                         {
-                            row = row.style(theme::token_style(&h.style));
+                            row = row.style(theme::token_style(style));
                         }
                         row
                     })
