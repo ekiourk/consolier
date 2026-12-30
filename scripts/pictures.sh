@@ -22,7 +22,7 @@ export PATH
 cluster=
 TMP=$(mktemp -d)
 trap 'kill "$cluster" 2>/dev/null || true; rm -rf "$TMP"' EXIT
-trap 'exit 1' INT TERM
+trap 'exit 1' HUP INT TERM
 export XDG_STATE_HOME="$TMP/state" XDG_DATA_HOME="$TMP/data" XDG_CONFIG_HOME="$TMP/config"
 
 export KUBECONFIG="$TMP/kubeconfig"

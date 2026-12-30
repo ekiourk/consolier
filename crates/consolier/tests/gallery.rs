@@ -72,39 +72,69 @@ fn every_entry_has_a_picture_that_can_be_made_again() {
     }
 }
 
-#[test]
-fn every_deck_it_opens_from_a_copy_of_the_repository_is_valid() {
-    let page = page();
-    let decks = all_between(&page, "--deck consolier/", '\n');
-    assert!(!decks.is_empty());
-    for deck in decks {
-        let outcome = consolier::validate_deck(&repo().join(deck), None);
-        let outcome = outcome.unwrap_or_else(|e| panic!("{deck}: {e}"));
-        let errors: Vec<_> = outcome.errors().collect();
-        assert!(errors.is_empty(), "{deck}: {errors:?}");
+/// A directory of its own for the program, removed at the end.
+struct Home(PathBuf);
+
+impl Home {
+    fn new() -> Home {
+        let name = format!("consolier-gallery-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Home(dir)
+    }
+
+    fn consolier(&self, args: &[&str]) {
+        let out = Command::new(env!("CARGO_BIN_EXE_consolier"))
+            .args(args)
+            .current_dir(&self.0)
+            .env("HOME", &self.0)
+            .env("XDG_CONFIG_HOME", self.0.join("config"))
+            .env("XDG_DATA_HOME", self.0.join("data"))
+            .env("XDG_STATE_HOME", self.0.join("state"))
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
 #[test]
-fn every_template_it_names_makes_a_deck() {
-    let dir = std::env::temp_dir().join(format!("consolier-gallery-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let page = page();
-    let commands = all_between(&page, "\nconsolier deck new ", '\n');
-    assert!(!commands.is_empty());
-    for command in commands {
-        let out = Command::new(env!("CARGO_BIN_EXE_consolier"))
-            .args(["deck", "new"])
-            .args(command.split_whitespace())
-            .current_dir(&dir)
-            .env("HOME", &dir)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{command}: {out:?}");
+fn every_command_works() {
+    let home = Home::new();
+    for entry in page().split("\n## ").skip(1) {
+        let blocks = entry.split("```sh\n").skip(1);
+        let lines = blocks.flat_map(|b| b.split("```").next().unwrap().lines());
+        let mut opened = 0;
+        for line in lines {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            match words[..] {
+                ["git", "clone", "https://github.com/ekiourk/consolier"] => {}
+                // The screen itself needs a terminal.
+                ["consolier", "demo"] => home.consolier(&["demo", "--help"]),
+                ["consolier", "deck", "new", name, "--template", template] => {
+                    home.consolier(&["deck", "new", name, "--template", template]);
+                    continue;
+                }
+                ["consolier", "--deck", deck] => {
+                    let dir = match deck.strip_prefix("consolier/") {
+                        Some(in_repo) => repo().join(in_repo),
+                        None => home.0.join(deck),
+                    };
+                    home.consolier(&["validate", "--deck", dir.to_str().unwrap()]);
+                }
+                _ => panic!("not a known command: {line:?}"),
+            }
+            opened += usize::from(words[0] == "consolier");
+        }
+        assert_eq!(opened, 1, "one command opens the deck: {entry}");
     }
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]
