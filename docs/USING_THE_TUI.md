@@ -7,7 +7,9 @@ also discoverable as you go.
 ## Screens
 
 **Home** shows the menu tree: sections, views (◨), and procedures (▸, or ⚠
-when destructive), with a doc panel describing the selection.
+when destructive), with a doc panel describing the selection. Procedures
+marked `headless_only` are left out; the section heading says how many, and the
+palette lists them.
 
 **View** shows live data: a layout of tables, logs, gauges, charts and more,
 refreshed on the view's schedule. The first table is focal. Its selected row

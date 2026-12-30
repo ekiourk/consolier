@@ -13,6 +13,8 @@ expression: "render(80, 24, |f| screen.render(f))"
 │                  ││                                                          │
 │                  ││Home shows the menu tree: sections, views (◨), and procedu│
 │                  ││when destructive), with a doc panel describing the selecti│
+│                  ││marked headless_only are left out; the section heading say│
+│                  ││palette lists them.                                       │
 │                  ││                                                          │
 │                  ││View shows live data: a layout of tables, logs, gauges, ch│
 │                  ││refreshed on the view's schedule. The first table is focal│
@@ -22,7 +24,5 @@ expression: "render(80, 24, |f| screen.render(f))"
 │                  ││Form collects a procedure's parameters, generated from the│
 │                  ││into the highlighted field; ←/→ cycles choices, including │
 │                  ││live from the system. Enter runs. Nothing runs while a req│
-│                  ││empty.                                                    │
-│                  ││                                                          │
 └──────────────────┘└──────────────────────────────────────────────────────────┘
  ←→/tab page   jk scroll   g/G top/bottom   esc close

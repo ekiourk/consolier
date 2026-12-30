@@ -10,6 +10,11 @@
   took, such as `HTTP 200 · 2ms`.
 - `validate` warns about an `output` widget that cannot be shown there, such as
   `chart`.
+- **`headless_only: true` leaves a procedure out of the TUI menu.** It is for
+  checks meant for CI or cron. The palette still lists it, and every kind of
+  run includes it. Version 1.0.0-rc.3 and older reject decks that use it.
+- **The palette scrolls.** It used to show only the first 12 matches, and
+  moving further down selected entries that were not visible.
 - **View sources are fetched at the same time**, up to 8 at once, so a view is
   ready much sooner and sources that hang no longer add up. `plugin` sources
   are still fetched one after another. If a source relied on an earlier one

@@ -1,4 +1,6 @@
 pub mod form;
+#[cfg(test)]
+mod headless_only_tests;
 pub mod help;
 pub mod home;
 pub mod output;
@@ -122,14 +124,24 @@ fn render_palette(app: &App, frame: &mut Frame) {
     let items = palette.matches(&app.deck);
     let mut lines = vec![Line::from(format!("› {}▌", palette.input))];
     let selected = palette.selected.min(items.len().saturating_sub(1));
-    for (i, item) in items.iter().take(12).enumerate() {
+    // The visible rows follow the selection.
+    let rows = 12;
+    let first = (selected + 1).saturating_sub(rows);
+    for (i, item) in items.iter().enumerate().skip(first).take(rows) {
+        let mut note = "";
         let (glyph, name, section) = match item {
             crate::app::PaletteItem::View { name, section } => ("◨", name, section),
             crate::app::PaletteItem::Procedure {
                 name,
                 section,
                 destructive,
-            } => (if *destructive { "⚠" } else { "▸" }, name, section),
+                headless_only,
+            } => {
+                if *headless_only {
+                    note = ", headless only";
+                }
+                (if *destructive { "⚠" } else { "▸" }, name, section)
+            }
         };
         let style = if i == selected {
             theme::selected_style()
@@ -139,13 +151,17 @@ fn render_palette(app: &App, frame: &mut Frame) {
         lines.push(Line::from(vec![
             Span::styled(format!("{glyph} {name}"), style),
             Span::styled(
-                format!("  — {section}"),
+                format!("  — {section}{note}"),
                 Style::default().fg(theme::muted()),
             ),
         ]));
     }
     let block = Block::bordered()
         .title(" jump to (ctrl+p) ")
+        .title_bottom(match items.len() {
+            0 => " no match ".to_string(),
+            all => format!(" {} of {all} ", selected + 1),
+        })
         .border_style(Style::default().fg(theme::accent()));
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }

@@ -272,6 +272,10 @@ pub struct Procedure {
     /// Destructive procedures get a confirm dialog and a warning glyph.
     #[serde(default)]
     pub destructive: bool,
+    /// Leave this procedure out of the TUI menu, for checks meant for CI or
+    /// cron. The palette still lists it, and every kind of run includes it.
+    #[serde(default)]
+    pub headless_only: bool,
     /// Downgrades FAIL/ERROR to WARN (environment gap, not defect).
     #[serde(default)]
     pub warn_only: bool,
