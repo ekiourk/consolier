@@ -56,23 +56,43 @@ async fn client_for(call: &KubernetesCall, ctx: &CallCtx) -> Result<(Client, Str
     };
     let config = match &kubeconfig {
         Some(path) => {
-            let kc = Kubeconfig::read_from(path).map_err(|e| format!("kubeconfig {path}: {e}"))?;
+            let kc = Kubeconfig::read_from(path)
+                .map_err(|e| format!("kubeconfig {path}: {}", why(&e)))?;
             Config::from_custom_kubeconfig(kc, &options)
                 .await
-                .map_err(|e| e.to_string())?
+                .map_err(|e| why(&e))?
         }
         None if context.is_some() => Config::from_kubeconfig(&options)
             .await
-            .map_err(|e| e.to_string())?,
-        None => Config::infer().await.map_err(|e| e.to_string())?,
+            .map_err(|e| why(&e))?,
+        None => Config::infer().await.map_err(|e| why(&e))?,
     };
     let default_ns = call
         .namespace
         .clone()
         .or(namespace)
         .unwrap_or_else(|| config.default_namespace.clone());
-    let client = Client::try_from(config).map_err(|e| e.to_string())?;
+    let client = Client::try_from(config).map_err(|e| why(&e))?;
     Ok((client, default_ns))
+}
+
+/// The error with its causes. On its own, kube's "client error (Connect)" does
+/// not say that the connection was refused.
+fn why(error: &(dyn std::error::Error + 'static)) -> String {
+    // The server's own words; the rest of this error repeats them.
+    if let Some(kube::Error::Api(refusal)) = error.downcast_ref() {
+        return refusal.message.clone();
+    }
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        let more = error.to_string();
+        if !text.contains(&more) {
+            text = format!("{text}: {more}");
+        }
+        cause = error.source();
+    }
+    text
 }
 
 fn gvk_of(call: &KubernetesCall) -> Result<GroupVersionKind, String> {
@@ -114,7 +134,14 @@ async fn run(call: &KubernetesCall, ctx: &CallCtx) -> Result<Value, String> {
             let gvk = gvk_of(call)?;
             let (ar, caps) = kube::discovery::pinned_kind(&client, &gvk)
                 .await
-                .map_err(|e| format!("discovery for {}/{}: {e}", gvk.api_version(), gvk.kind))?;
+                .map_err(|e| {
+                    format!(
+                        "discovery for {}/{}: {}",
+                        gvk.api_version(),
+                        gvk.kind,
+                        why(&e)
+                    )
+                })?;
             let api: Api<DynamicObject> = if caps.scope == kube::discovery::Scope::Cluster {
                 Api::all_with(client, &ar)
             } else {
@@ -123,8 +150,8 @@ async fn run(call: &KubernetesCall, ctx: &CallCtx) -> Result<Value, String> {
             match call.op {
                 K8sOp::Get => {
                     let name = call.name.as_deref().ok_or("get needs `name`")?;
-                    let obj = api.get(name).await.map_err(|e| e.to_string())?;
-                    let v = slim(serde_json::to_value(&obj).map_err(|e| e.to_string())?);
+                    let obj = api.get(name).await.map_err(|e| why(&e))?;
+                    let v = slim(serde_json::to_value(&obj).map_err(|e| why(&e))?);
                     Ok(json!({"success": true, "object": v}))
                 }
                 _ => {
@@ -132,7 +159,7 @@ async fn run(call: &KubernetesCall, ctx: &CallCtx) -> Result<Value, String> {
                     if let Some(sel) = &call.selector {
                         lp = lp.labels(sel);
                     }
-                    let list = api.list(&lp).await.map_err(|e| e.to_string())?;
+                    let list = api.list(&lp).await.map_err(|e| why(&e))?;
                     let items: Vec<Value> = list
                         .items
                         .into_iter()
@@ -151,13 +178,10 @@ async fn run(call: &KubernetesCall, ctx: &CallCtx) -> Result<Value, String> {
                 ..Default::default()
             };
             // Not `pods.logs`, which fails on bytes that are not UTF-8.
-            let stream = pods
-                .log_stream(name, &lp)
-                .await
-                .map_err(|e| e.to_string())?;
+            let stream = pods.log_stream(name, &lp).await.map_err(|e| why(&e))?;
             let text = read_all(Some(Box::pin(stream).compat()))
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| why(&e))?;
             for line in text.lines() {
                 ctx.emit_line(line);
             }
@@ -176,12 +200,12 @@ async fn run(call: &KubernetesCall, ctx: &CallCtx) -> Result<Value, String> {
             let mut attached = pods
                 .exec(name, call.cmd.clone(), &ap)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| why(&e))?;
             // Read together: kube buffers little of each stream, and stops
             // delivering both when either one is full.
             let (stdout, stderr) =
                 tokio::try_join!(read_all(attached.stdout()), read_all(attached.stderr()))
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| why(&e))?;
             let status = match attached.take_status() {
                 Some(f) => f.await,
                 None => None,

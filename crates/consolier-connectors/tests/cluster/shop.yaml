@@ -1,0 +1,59 @@
+# A made-up shop for the tests in kubernetes_cluster.rs.
+apiVersion: v1
+kind: Namespace
+metadata: {name: shop}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: other}
+---
+# Healthy, and talkative.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web, namespace: shop, labels: {app: web}}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: web
+          image: registry.k8s.io/e2e-test-images/busybox:1.29-4
+          command: [sh, -c, "echo ready to sell; sleep 1000000"]
+---
+# Crashes again and again.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker, namespace: shop, labels: {app: worker}}
+spec:
+  selector: {matchLabels: {app: worker}}
+  template:
+    metadata: {labels: {app: worker}}
+    spec:
+      containers:
+        - name: worker
+          image: registry.k8s.io/e2e-test-images/busybox:1.29-4
+          command: [sh, -c, "echo no orders database; exit 1"]
+---
+# Never starts: its image does not exist, and is never looked for elsewhere.
+apiVersion: v1
+kind: Pod
+metadata: {name: stuck, namespace: shop, labels: {app: stuck}}
+spec:
+  containers:
+    - {name: stuck, image: "shop/missing:1", imagePullPolicy: Never}
+---
+# Same label as the shop's web service, in a namespace nobody asked for.
+apiVersion: v1
+kind: Pod
+metadata: {name: not-ours, namespace: other, labels: {app: web}}
+spec:
+  containers:
+    - {name: web, image: "shop/missing:1", imagePullPolicy: Never}
+---
+# May do nothing at all.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: visitor, namespace: shop}
