@@ -9,6 +9,8 @@
   kubernetes`. It shows the health of the service's pods and deployments, and
   has actions for logs and for a restart that waits until the new pods are
   ready.
+- **A deck that tells a story**: `decks/orders` has a service with a problem to
+  find and fix, with made-up data. The README explains it.
 - **Table columns can show ages, sizes and colored status**, with
   `{name: created, show: age}` in a view's `columns`. Sorting uses the real
   value. Plain column names work as before.

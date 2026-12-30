@@ -1,0 +1,63 @@
+section: Orders
+doc: "Orders are slow. Find out why, and fix it."
+views:
+  - name: Orders
+    doc: "Select the pod that is not ready, read its logs with l, and restart the worker with x."
+    refresh: 2s
+    sources:
+      pods:
+        exec: {cmd: [sh, -c, "{{ profile.acme }}", acme, pods]}
+        transform: .json
+      response_time:
+        exec: {cmd: [sh, -c, "{{ profile.acme }}", acme, response_time]}
+        transform: .json
+      waiting:
+        exec: {cmd: [sh, -c, "{{ profile.acme }}", acme, waiting]}
+        transform: .json
+    layout:
+      direction: vertical
+      children:
+        - size: "3"
+          direction: horizontal
+          children:
+            - widget: {type: status, label: orders are fast, assert: .response_time < 500}
+            - widget: {type: status, label: queue is short, assert: .waiting < 100}
+            - widget: {type: status, label: all pods are ready, assert: '.pods | all(.ready)'}
+        - direction: horizontal
+          children:
+            - widget: {type: chart, from: response_time}
+            - widget: {type: chart, from: waiting}
+        - size: "6"
+          widget:
+            type: table
+            from: pods
+            columns: [name, ready, {name: started, show: age}]
+            highlight: {when: '.ready | not', style: fail}
+    actions:
+      - {key: l, run: logs, params: {pod: "{{ row.name }}"}}
+      - {key: x, run: restart-worker}
+
+procedures:
+  - name: logs
+    doc: The last lines of a pod.
+    params:
+      - {name: pod, type: string, required: true, doc: name of the pod}
+    steps:
+      - id: logs
+        exec: {cmd: [sh, -c, "{{ profile.acme }}", acme, logs, "{{ params.pod }}"]}
+    output:
+      - {widget: log, from: logs}
+
+  - name: restart-worker
+    doc: Replaces the worker, and waits until the new one is ready.
+    destructive: true
+    steps:
+      - id: restart
+        exec: {cmd: [sh, -c, "{{ profile.acme }}", acme, restart]}
+      - id: ready
+        doc: Looks every second until all pods are ready.
+        exec: {cmd: [sh, -c, "{{ profile.acme }}", acme, pods]}
+        retry: {attempts: 15, every: 1s}
+        until: '.json | all(.ready)'
+    output:
+      - {widget: log, from: restart}
