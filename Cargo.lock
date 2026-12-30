@@ -619,6 +619,7 @@ dependencies = [
  "ratatui",
  "serde_json",
  "serde_yaml_ng",
+ "time",
  "tokio",
  "tokio-util",
  "tracing",

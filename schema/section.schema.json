@@ -183,6 +183,17 @@
       },
       "additionalProperties": false
     },
+    "Column": {
+      "description": "How a column is written in a deck.",
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/ShownColumn"
+        }
+      ]
+    },
     "Direction": {
       "type": "string",
       "enum": [
@@ -738,6 +749,48 @@
         "every"
       ]
     },
+    "Show": {
+      "description": "How a table shows the values of a column. One that does not fit, such as\ntext where a size is expected, is shown unchanged.",
+      "oneOf": [
+        {
+          "description": "A time, as how long ago it was: `3d`. Takes RFC 3339 text, or seconds\nsince 1970.",
+          "type": "string",
+          "const": "age"
+        },
+        {
+          "description": "A number of bytes: `1.4 GB`.",
+          "type": "string",
+          "const": "size"
+        },
+        {
+          "description": "A word such as `Running` or `failed`, in the color of what it means.",
+          "type": "string",
+          "const": "status"
+        }
+      ]
+    },
+    "ShownColumn": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "show": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Show"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
     "SqlCall": {
       "type": "object",
       "properties": {
@@ -1015,7 +1068,7 @@
               "type": "array",
               "default": [],
               "items": {
-                "type": "string"
+                "$ref": "#/$defs/Column"
               }
             },
             "filter": {

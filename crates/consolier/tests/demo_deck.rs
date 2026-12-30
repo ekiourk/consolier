@@ -111,6 +111,22 @@ fn every_widget_is_shown_in_a_view() {
 }
 
 #[test]
+fn every_way_to_show_a_column_is_shown() {
+    let schema = serde_json::to_value(consolier_spec::section_schema()).unwrap();
+    let mut wanted = BTreeSet::new();
+    values_of("const", &schema["$defs"]["Show"], &mut wanted);
+    assert!(wanted.contains("age"), "the schema has changed: {wanted:?}");
+
+    let mut shown = BTreeSet::new();
+    for section in deck().sections {
+        for view in section.section.views {
+            values_of("show", &json!(view.layout), &mut shown);
+        }
+    }
+    assert_eq!(shown, wanted);
+}
+
+#[test]
 fn every_output_widget_is_shown() {
     let deck = deck();
     let outputs = procedures(&deck).into_iter().flat_map(|p| &p.output);

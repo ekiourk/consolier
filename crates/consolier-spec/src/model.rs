@@ -177,6 +177,80 @@ pub enum Direction {
     Vertical,
 }
 
+/// A table column: the name of a field, or that and how to show its values.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Column {
+    pub name: String,
+    pub show: Option<Show>,
+}
+
+/// How a table shows the values of a column. One that does not fit, such as
+/// text where a size is expected, is shown unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Show {
+    /// A time, as how long ago it was: `3d`. Takes RFC 3339 text, or seconds
+    /// since 1970.
+    Age,
+    /// A number of bytes: `1.4 GB`.
+    Size,
+    /// A word such as `Running` or `failed`, in the color of what it means.
+    Status,
+}
+
+/// How a column is written in a deck.
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+enum ColumnForm {
+    Name(String),
+    Shown(ShownColumn),
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ShownColumn {
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    show: Option<Show>,
+}
+
+impl Serialize for Column {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let name = self.name.clone();
+        let form = match self.show {
+            None => ColumnForm::Name(name),
+            show => ColumnForm::Shown(ShownColumn { name, show }),
+        };
+        form.serialize(s)
+    }
+}
+
+// By hand and not "untagged", whose errors do not say what is wrong.
+impl<'de> Deserialize<'de> for Column {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        match Value::deserialize(d)? {
+            Value::String(name) => Ok(Column { name, show: None }),
+            other => {
+                let shown = ShownColumn::deserialize(other).map_err(serde::de::Error::custom)?;
+                Ok(Column {
+                    name: shown.name,
+                    show: shown.show,
+                })
+            }
+        }
+    }
+}
+
+impl JsonSchema for Column {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Column".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        ColumnForm::json_schema(generator)
+    }
+}
+
 /// `from` fields are `source-name [| jq]`; the jq part sees `$selected`.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -184,7 +258,7 @@ pub enum Widget {
     Table {
         from: String,
         #[serde(default)]
-        columns: Vec<String>,
+        columns: Vec<Column>,
         #[serde(default)]
         filter: bool,
         #[serde(default)]
@@ -643,7 +717,7 @@ pub struct PluginCall {
 
 #[cfg(test)]
 mod tests {
-    use super::Param;
+    use super::*;
 
     fn param(kind: &str) -> Param {
         serde_json::from_value(serde_json::json!({
@@ -669,5 +743,46 @@ mod tests {
             err,
             "param \"p\": \"supersecretparam1!\" does not match \"^[a-z]+$\""
         );
+    }
+
+    fn column(yaml: &str) -> Result<Column, String> {
+        serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn column_may_be_just_a_name() {
+        let name = "state".to_string();
+        assert_eq!(column("state"), Ok(Column { name, show: None }));
+    }
+
+    #[test]
+    fn column_may_say_how_it_is_shown() {
+        let name = "created".to_string();
+        let show = Some(Show::Age);
+        assert_eq!(
+            column("{name: created, show: age}"),
+            Ok(Column { name, show })
+        );
+    }
+
+    #[test]
+    fn unknown_way_to_show_a_column_lists_the_known_ones() {
+        let error = column("{name: created, show: colour}").unwrap_err();
+        assert!(error.contains("colour"), "{error}");
+        assert!(error.contains("`age`, `size`, `status`"), "{error}");
+    }
+
+    #[test]
+    fn unknown_field_of_a_column_is_named() {
+        let error = column("{name: created, format: age}").unwrap_err();
+        assert!(error.contains("format"), "{error}");
+    }
+
+    #[test]
+    fn column_is_written_the_way_it_was_read() {
+        for text in ["state\n", "name: created\nshow: age\n"] {
+            let written = serde_yaml_ng::to_string(&column(text).unwrap());
+            assert_eq!(written.unwrap(), text);
+        }
     }
 }

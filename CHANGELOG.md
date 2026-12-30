@@ -9,6 +9,11 @@
   kubernetes`. It shows the health of the service's pods and deployments, and
   has actions for logs and for a restart that waits until the new pods are
   ready.
+- **Table columns can show ages, sizes and colored status**, with
+  `{name: created, show: age}` in a view's `columns`. Sorting uses the real
+  value. Plain column names work as before.
+- **Sorting a column that mixes numbers and text has a clear order**: numbers
+  first, then text, and empty cells after the numbers.
 - **Table columns are as wide as their content needs**, so a long name is no
   longer cut while a short column has space to spare. A cell that is still cut
   ends in `…`.

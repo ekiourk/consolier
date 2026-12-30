@@ -14,6 +14,7 @@ consolier-spec = { workspace = true }
 indexmap = { workspace = true }
 ratatui = { workspace = true }
 serde_json = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 
