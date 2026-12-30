@@ -20,6 +20,19 @@ RWRdK3kFAxrzQXq9OTTXSqw6if1IJ9HW2BXdKONDdTpPiWM3yX3nL30R
 
 Or from source: `cargo install --path crates/consolier` (Rust ≥ 1.88).
 
+### Try a version that is not released
+
+Every pull request and every change on `master` gets a Linux x86_64 build:
+
+1. Sign in to GitHub, open [the CI runs](https://github.com/ekiourk/consolier/actions/workflows/ci.yml)
+   and choose one. From a pull request, open **Checks**, then **ci**.
+2. Download `consolier-linux-…` under **Artifacts**. It is kept for 14 days.
+3. Unpack the zip and the `.tar.gz` in it, and run `./consolier demo`.
+
+`./consolier --version` shows the pull request or branch, and the commit. These
+builds are **not signed**, and one from a pull request contains code that may
+not have been reviewed: run it only if you trust its author.
+
 ## Take the tour
 
 ```sh

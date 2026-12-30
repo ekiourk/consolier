@@ -30,6 +30,48 @@ jobs:
           cargo run -p consolier -- schema --out schema
           git diff --exit-code schema
 
+  # A program to try without a release: attached to the run's page for 14 days,
+  # and not signed. It may contain anyone's code, so this job gets no secrets.
+  linux-build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      TARGET: x86_64-unknown-linux-musl # As in release.yml.
+      # The commit people know, not the merge that GitHub builds for a PR.
+      COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      SOURCE: ${{ github.event.number && format('pr{0}', github.event.number) || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ env.TARGET }}
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+      - name: choose the label
+        run: |
+          # A branch name may hold characters that a version cannot.
+          source=$(printf %s "$SOURCE" | tr -c 'A-Za-z0-9' '-')
+          echo "CONSOLIER_BUILD=$source.${COMMIT::7}" >> "$GITHUB_ENV"
+          echo "NAME=consolier-linux-$source-${COMMIT::7}" >> "$GITHUB_ENV"
+      - run: cargo build --release -p consolier --target "$TARGET"
+      - name: try it, then pack it
+        run: |
+          cp "target/$TARGET/release/consolier" consolier
+          version=$(./consolier --version)
+          echo "$version"
+          [[ "$version" == *"+$CONSOLIER_BUILD" ]]
+          ./consolier validate --deck decks/demo
+          tar czf "$NAME.tar.gz" consolier
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ env.NAME }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
   # The same machine type as the macOS build in release.yml. GitHub has few of
   # these, so pull requests do not wait for one. To test a branch, run this
   # workflow on it by hand. The limit ends a run that gets stuck.

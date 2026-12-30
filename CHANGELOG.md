@@ -5,6 +5,9 @@
 - **`consolier demo` opens a tour with made-up data**: every widget, input type
   and outcome. It changes nothing and needs no network. `consolier deck new
   NAME --template demo` makes a copy to edit.
+- **Linux builds of every pull request and of `master`** can be downloaded from
+  their CI run, to try a change before it is released. They are not signed, and
+  `--version` shows the commit.
 - **The run screen shows a procedure's declared `output`** as tables, logs and
   other panels when the run finishes. It used to be ignored, so `http`, `net`
   and other steps that print nothing left the pane empty.
