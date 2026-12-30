@@ -141,3 +141,52 @@ pub async fn run_section(
         duration: started.elapsed(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::connector::{CallCtx, Connector, ConnectorError};
+    use serde_json::json;
+
+    struct OkExec;
+
+    #[async_trait::async_trait]
+    impl Connector for OkExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, _p: Value, _c: &CallCtx) -> Result<Value, ConnectorError> {
+            Ok(json!({"success": true}))
+        }
+    }
+
+    #[tokio::test]
+    async fn section_goes_on_after_a_procedure_that_misses_something() {
+        let steps = json!([{"exec": {"cmd": ["true"]}}]);
+        let section = json!({"section": "S", "procedures": [
+            {"name": "a", "requires": {"commands": ["/nonexistent/tool"]}, "steps": steps},
+            {"name": "b", "steps": steps},
+        ]});
+        let deck = Deck {
+            root: "/dev/null".into(),
+            meta: serde_json::from_value(json!({"name": "t"})).unwrap(),
+            sections: vec![consolier_spec::LoadedSection {
+                file: "s.yaml".into(),
+                section: serde_json::from_value(section).unwrap(),
+            }],
+        };
+        let mut registry = Registry::default();
+        registry.register(std::sync::Arc::new(OkExec));
+        let opts = SectionOptions {
+            profile: json!({}),
+            include_destructive: false,
+            events: None,
+            cancel: CancellationToken::new(),
+            redact: Redactor::default(),
+        };
+        let report = run_section(&registry, &deck, "S", opts).await;
+        let verdicts: Vec<_> = report.reports.iter().map(|r| r.verdict).collect();
+        assert_eq!(verdicts, [Verdict::Skip, Verdict::Ok]);
+        assert_eq!(report.verdict, Verdict::Ok);
+    }
+}

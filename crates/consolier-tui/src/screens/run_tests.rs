@@ -64,7 +64,10 @@ impl Run {
         let bad = verdicts.into_iter().find(|v| v.is_bad());
         screen.on_done(Report {
             procedure: "check".into(),
-            verdict: bad.unwrap_or(Verdict::Ok),
+            verdict: bad.unwrap_or(match outcomes.iter().all(|o| o.0 == Verdict::Skip) {
+                true => Verdict::Skip,
+                false => Verdict::Ok,
+            }),
             steps,
             duration: Duration::from_millis(10),
             params: json!({}),
@@ -447,4 +450,19 @@ fn table_says_when_columns_are_left_out() {
     let jq = "models | [[range(10)] | map({key: \"c\\(.)\", value: .}) | from_entries]";
     let shown = panel_message("table", jq);
     assert!(shown.contains("8 of 10 columns"), "{shown}");
+}
+
+#[test]
+fn skipped_run_says_why() {
+    let why = "needs the command \"smartctl\", which is not installed";
+    let run = |output| {
+        let steps = json!([{"id": "a", "exec": {"cmd": ["true"]}}]);
+        let skipped = (Verdict::Skip, Some(why), Value::Null);
+        Run::new(steps, output, &[], &[skipped])
+    };
+    let output = json!([{"widget": "log", "from": "a"}]);
+    let panel = "step \"a\" was skipped: needs the command";
+    assert_shows(&mut run(output), &["check — SKIP", panel]);
+    // In the bar.
+    assert_shows(&mut run(json!([])), &["check — SKIP", why]);
 }
