@@ -206,6 +206,12 @@ impl ViewScreen {
             .unwrap_or(Value::Null)
     }
 
+    /// The view's own actions come before what a key does everywhere else.
+    fn is_action(&self, key: char) -> bool {
+        let key = key.to_string();
+        self.view.actions.iter().any(|a| a.key == key)
+    }
+
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
         if self.filter_editing {
             match key.code {
@@ -223,18 +229,17 @@ impl ViewScreen {
             self.table_state.select(Some(0));
             return Nav::None;
         }
-        let action_key = |k: char| self.view.actions.iter().any(|a| a.key == k.to_string());
         match key.code {
             KeyCode::Esc if !self.filter.is_empty() => {
                 self.filter.clear();
                 return Nav::None;
             }
             KeyCode::Esc | KeyCode::Char('q') => return Nav::Back,
-            KeyCode::Char('/') if self.filterable && !action_key('/') => {
+            KeyCode::Char('/') if self.filterable && !self.is_action('/') => {
                 self.filter_editing = true;
                 return Nav::None;
             }
-            KeyCode::Char('s') if !self.table_items.is_empty() && !action_key('s') => {
+            KeyCode::Char('s') if !self.table_items.is_empty() && !self.is_action('s') => {
                 let cols = self.column_count();
                 self.sort = Some(match self.sort {
                     None => (0, true),
@@ -243,7 +248,7 @@ impl ViewScreen {
                 });
                 return Nav::None;
             }
-            KeyCode::Char('S') if !action_key('S') => {
+            KeyCode::Char('S') if !self.is_action('S') => {
                 if let Some((i, asc)) = self.sort {
                     self.sort = Some((i, !asc));
                 }
@@ -253,7 +258,7 @@ impl ViewScreen {
                 self.active_tab = (self.active_tab + 1) % self.tab_count;
                 return Nav::None;
             }
-            KeyCode::Char('r') if !action_key('r') => {
+            KeyCode::Char('r') if !self.is_action('r') => {
                 self.fetching = true;
                 return Nav::Refresh;
             }
@@ -305,12 +310,19 @@ impl ViewScreen {
         self.links = Links::default();
         self.render_node(&layout, frame, main, &mut first_table);
 
-        let mut hints = String::from(" esc back   jk move   r refresh");
-        if self.filterable {
+        let mut hints = String::from(" esc back   jk move");
+        if !self.is_action('r') {
+            hints.push_str("   r refresh");
+        }
+        if self.filterable && !self.is_action('/') {
             hints.push_str("   / filter");
         }
-        if !self.table_items.is_empty() {
-            hints.push_str("   s/S sort");
+        // `S` only turns around what `s` has sorted.
+        if !self.table_items.is_empty() && !self.is_action('s') {
+            hints.push_str(match self.is_action('S') {
+                true => "   s sort",
+                false => "   s/S sort",
+            });
         }
         for a in &self.view.actions {
             hints.push_str(&format!("   {} {}", a.key, a.run));

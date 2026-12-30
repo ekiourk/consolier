@@ -2,7 +2,7 @@ section: Services
 doc: systemd units.
 views:
   - name: Units
-    doc: All units; r restarts, x stops, l shows logs for the selected unit.
+    doc: All units; R restarts, x stops, l shows logs for the selected unit.
     refresh: 10s
     sources:
       units: {exec: {cmd: ["systemctl", "list-units", "--output=json", "--all"]}}
@@ -24,7 +24,7 @@ views:
             - widget: {type: keyvalue, from: 'units | .json[$selected]'}
             - widget: {type: log, from: journal}
     actions:
-      - {key: r, run: restart-unit, params: {unit: "{{ row.unit }}"}}
+      - {key: R, run: restart-unit, params: {unit: "{{ row.unit }}"}}
       - {key: x, run: stop-unit, params: {unit: "{{ row.unit }}"}, confirm: true}
       - {key: l, run: unit-logs, params: {unit: "{{ row.unit }}"}}
 procedures:

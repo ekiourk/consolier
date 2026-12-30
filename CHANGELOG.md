@@ -8,6 +8,10 @@
   used to be dropped.
 - **Tabs are shown as spaces.** They used to be left out, which joined the words
   around them.
+- **`R` restarts a unit in the `linux-host` deck.** It was `r`, which refreshes
+  in every other view. Decks you already made from it do not change.
+- **The bar at the bottom of a view leaves out `r refresh`**, `/ filter` or
+  `s/S sort` if the view uses that key for an action of its own.
 
 ## 1.0.0-rc.4 (2026-12-30)
 
