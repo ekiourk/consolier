@@ -463,6 +463,7 @@ fn skipped_run_says_why() {
     let output = json!([{"widget": "log", "from": "a"}]);
     let panel = "step \"a\" was skipped: needs the command";
     assert_shows(&mut run(output), &["check — SKIP", panel]);
-    // In the bar.
-    assert_shows(&mut run(json!([])), &["check — SKIP", why]);
+    // Without a panel, the skipped step is shown, where a long reason fits.
+    let mut run = run(json!([]));
+    assert_shows(&mut run, &["check — SKIP", "┌ SKIP ", "needs the command"]);
 }

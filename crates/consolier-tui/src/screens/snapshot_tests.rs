@@ -454,8 +454,6 @@ fn section_run_screen() {
         "Services".into(),
         vec!["restart-unit".into(), "journal-errors".into()],
     );
-    // As in the app, which draws before the first event.
-    render(80, 24, |f| screen.render(f));
     screen.on_event(SectionEvent::ProcedureStarted {
         index: 0,
         name: "restart-unit".into(),
@@ -497,20 +495,40 @@ fn section_run_screen() {
     );
 }
 
-#[test]
-fn reason_of_several_lines_before_the_first_drawing() {
+/// The output of a section run after one procedure failed.
+fn failed_section(reason: &str) -> SectionRunScreen {
     let mut screen = SectionRunScreen::new("S".into(), vec!["p".into()]);
     screen.on_event(SectionEvent::ProcedureFinished {
         index: 0,
         verdict: Verdict::Fail,
-        reason: Some("first\nsecond".into()),
+        reason: Some(reason.into()),
     });
+    screen
+}
+
+#[test]
+fn reason_keeps_its_lines_and_their_indentation() {
+    let mut screen = failed_section("first\n    ^ second");
     let shown = render(80, 24, |f| screen.render(f));
     assert!(shown.contains("output (2 lines)"), "{shown}");
     assert!(
-        shown.contains("│p: FAIL — first ") && shown.contains("│second "),
+        shown.contains("│p: FAIL — first ") && shown.contains("│    ^ second "),
         "{shown}"
     );
+}
+
+#[test]
+fn reason_is_whole_at_every_width() {
+    let words: Vec<String> = (10..40).map(|n| format!("word{n}")).collect();
+    for between in [" ", "\t"] {
+        let mut screen = failed_section(&words.join(between));
+        for width in [160, 80, 120, 60] {
+            let shown = render(width, 40, |f| screen.render(f));
+            for word in &words {
+                assert!(shown.contains(word), "{word} at {width}:\n{shown}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -14,13 +14,18 @@
 
 ### New
 
-- **Running a whole section says why a procedure was skipped or failed**, in the
+- **Running a whole section says why a procedure did not end OK**, in the
   terminal interface and with `consolier run --section`.
 - **`consolier validate` warns about actions that never run**, as their key is
   `j`, `k`, `q` or `?`, is not a single character, or belongs to an earlier
   action of the same view.
 - **The `?` window shows the `doc` of a view's action**, if it has one, instead
   of its procedure's. It used to be shown nowhere.
+
+### Fixed
+
+- **The message of a `for_each` step is from the item that gave the verdict.** It
+  was from the first item that failed, even if a later one was worse.
 
 ## 1.0.0-rc.5 (2026-12-30)
 

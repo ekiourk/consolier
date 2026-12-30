@@ -53,17 +53,18 @@ fn missing(
 }
 
 fn is_program(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|file| file.is_file()) && is_executable(path)
+    std::fs::metadata(path).is_ok_and(|file| file.is_file() && is_executable(&file))
 }
 
-/// For this user.
+/// For anyone: whether it may be this user or root with `sudo` is up to the step.
 #[cfg(unix)]
-fn is_executable(path: &Path) -> bool {
-    nix::unistd::access(path, nix::unistd::AccessFlags::X_OK).is_ok()
+fn is_executable(file: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    file.permissions().mode() & 0o111 != 0
 }
 
 #[cfg(not(unix))]
-fn is_executable(_path: &Path) -> bool {
+fn is_executable(_file: &std::fs::Metadata) -> bool {
     true
 }
 
@@ -141,14 +142,12 @@ mod tests {
     }
 
     #[test]
-    fn program_that_this_user_cannot_run_is_missing() {
+    fn program_that_only_another_user_may_run_is_there() {
+        // A step can run it with `sudo`.
         let machine = Machine::new("denied");
-        // For others only. Nobody is refused to root, who may run the tests.
         let tool = machine.0.join("bin/tool");
         std::fs::set_permissions(&tool, PermissionsExt::from_mode(0o011)).unwrap();
-        let run = std::process::Command::new(&tool).output();
-        let denied = run.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
-        assert_eq!(!machine.missing(&["tool"], &[], &[]).is_empty(), denied);
+        assert_eq!(machine.missing(&["tool"], &[], &[]), [""; 0]);
     }
 
     #[test]
