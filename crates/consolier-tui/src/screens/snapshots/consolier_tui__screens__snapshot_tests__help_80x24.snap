@@ -5,24 +5,24 @@ expression: "render(80, 24, |f| screen.render(f))"
 ┌ help ────────────┐┌ Using the TUI ───────────────────────────────────────────┐
 │Using the TUI     ││Using the TUI                                             │
 │Quickstart        ││                                                          │
-│Philosophy        ││consolier --deck DIR opens the deck's home screen. The hin│
-│The deck spec     ││bottom of each screen lists the keys that work there, so e│
-│Plugins           ││also discoverable as you go.                              │
+│Philosophy        ││consolier --deck DIR opens the deck's home screen. The    │
+│The deck spec     ││hint bar at the bottom of each screen lists the keys that │
+│Plugins           ││work there, so everything below is also discoverable as   │
+│                  ││you go.                                                   │
 │                  ││                                                          │
 │                  ││Screens                                                   │
 │                  ││                                                          │
-│                  ││Home shows the menu tree: sections, views (◨), and procedu│
-│                  ││when destructive), with a doc panel describing the selecti│
-│                  ││marked headless_only are left out; the section heading say│
+│                  ││Home shows the menu tree: sections, views (◨), and        │
+│                  ││procedures (▸, or ⚠ when destructive), with a doc panel   │
+│                  ││describing the selection. Procedures marked headless_only │
+│                  ││are left out; the section heading says how many, and the  │
 │                  ││palette lists them.                                       │
 │                  ││                                                          │
-│                  ││View shows live data: a layout of tables, logs, gauges, ch│
-│                  ││refreshed on the view's schedule. The first table is focal│
-│                  ││feeds $selected bindings in sibling widgets and the row-aw│
+│                  ││View shows live data: a layout of tables, logs, gauges,   │
+│                  ││charts and more, refreshed on the view's schedule. The    │
+│                  ││first table is focal. Its selected row feeds $selected    │
+│                  ││bindings in sibling widgets and the row-aware actions     │
 │                  ││listed in the bottom bar.                                 │
 │                  ││                                                          │
-│                  ││Form collects a procedure's parameters, generated from the│
-│                  ││into the highlighted field; ←/→ cycles choices, including │
-│                  ││live from the system. Enter runs. Nothing runs while a req│
 └──────────────────┘└──────────────────────────────────────────────────────────┘
  ←→/tab page   jk scroll   g/G top/bottom   esc close
