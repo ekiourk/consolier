@@ -8,6 +8,7 @@ use ratatui::widgets::{Block, Cell, Paragraph, Row, Table, TableState, Wrap};
 use serde_json::Value;
 
 use super::columns;
+use super::keys::{self, Key};
 use crate::app::Nav;
 use crate::data;
 use crate::links::Links;
@@ -148,6 +149,27 @@ impl FormScreen {
             }
         }
         ok.then_some(Value::Object(out))
+    }
+
+    pub fn keys(&self) -> Vec<Key> {
+        let mut keys = vec![
+            Key::new(
+                "",
+                "type into the highlighted field",
+                "Type to fill in the highlighted field, backspace to delete",
+            ),
+            Key::new("↑ ↓ tab shift+tab", "↑↓ switch", "Go to another field"),
+        ];
+        if let Some(field) = self.fields.get(self.selected()) {
+            if field.kind() == ParamType::Bool {
+                keys.push(Key::new("← → space", "", "Switch between true and false"));
+            } else if !field.effective_choices().is_empty() {
+                keys.push(Key::new("← →", "", "Go through the choices of this field"));
+            }
+        }
+        keys.push(Key::new("enter", "enter run", "Run the procedure"));
+        keys.push(Key::new("esc", "esc back", "Go back without running it"));
+        keys
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
@@ -309,17 +331,12 @@ impl FormScreen {
                 .block(Block::bordered()),
             doc,
         );
-        let status = match &self.error {
-            Some(e) => format!("✗ {e}"),
-            None => String::new(),
-        };
-        super::hint_bar(
-            frame,
-            bar,
-            &format!(
-                " type into the highlighted field   ↑↓ switch   enter run   esc back   {status}"
-            ),
-        );
+        let mut keys = self.keys();
+        if let Some(e) = &self.error {
+            // First, where a narrow terminal shows it too.
+            keys.insert(0, Key::new("", &format!("✗ {e}"), ""));
+        }
+        super::hint_bar(frame, bar, &keys::bar("F1", &keys));
     }
 }
 

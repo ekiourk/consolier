@@ -113,6 +113,12 @@ impl OutputPanels {
         self.panels.get_mut(self.focus)
     }
 
+    /// Whether the keys go to a tree.
+    pub fn is_tree(&self) -> bool {
+        let focused = self.panels.get(self.focus);
+        focused.is_some_and(|panel| matches!(panel.body, Body::Tree(_)))
+    }
+
     pub fn render(&mut self, frame: &mut Frame, area: Rect, links: &mut Links) {
         let heights = self.panels.iter().map(|p| match p.body {
             Body::Message(_) => Constraint::Length(4),

@@ -12,6 +12,7 @@ use ratatui::widgets::{Block, Cell, Gauge, Paragraph, Row, Table, TableState, Wr
 use serde_json::Value;
 
 use super::columns;
+use super::keys::{self, Key};
 use super::markdown::Markdown;
 use crate::app::Nav;
 use crate::data;
@@ -51,7 +52,7 @@ fn tree_lines(
                 let k = redact.redact_str(k);
                 match v {
                     Value::Object(_) | Value::Array(_) => {
-                        out.push(format!("{pad}▸ {k}"));
+                        out.push(format!("{pad}▾ {k}"));
                         tree_lines(v, depth + 1, limits, out, redact);
                     }
                     other => out.push(format!("{pad}{k}: {}", crate::data::cell(other))),
@@ -62,7 +63,7 @@ fn tree_lines(
             for (i, v) in items.iter().enumerate() {
                 match v {
                     Value::Object(_) | Value::Array(_) => {
-                        out.push(format!("{pad}▸ [{i}]"));
+                        out.push(format!("{pad}▾ [{i}]"));
                         tree_lines(v, depth + 1, limits, out, redact);
                     }
                     other => out.push(format!("{pad}[{i}]: {}", crate::data::cell(other))),
@@ -97,6 +98,8 @@ pub struct ViewScreen {
     history: std::collections::HashMap<String, Vec<f64>>,
     active_tab: usize,
     tab_count: usize,
+    /// Of the first table that is on the screen. 0 without one.
+    column_count: usize,
     pub links: Links,
 }
 
@@ -120,6 +123,7 @@ impl ViewScreen {
             history: std::collections::HashMap::new(),
             active_tab: 0,
             tab_count: 0,
+            column_count: 0,
             links: Links::default(),
         }
     }
@@ -189,16 +193,6 @@ impl ViewScreen {
         self.table_state.selected().unwrap_or(0)
     }
 
-    fn column_count(&self) -> usize {
-        fn find_table(node: &LayoutNode) -> Option<usize> {
-            if let Some(Widget::Table { columns, .. }) = &node.widget {
-                return Some(columns.len().max(1));
-            }
-            node.children.iter().find_map(find_table)
-        }
-        find_table(&self.view.layout).unwrap_or(1)
-    }
-
     fn selected_row(&self) -> Value {
         self.table_items
             .get(self.selected())
@@ -206,10 +200,94 @@ impl ViewScreen {
             .unwrap_or(Value::Null)
     }
 
+    fn can_filter(&self) -> bool {
+        self.filterable && self.column_count > 0 && !self.is_action('/')
+    }
+
     /// The view's own actions come before what a key does everywhere else.
     fn is_action(&self, key: char) -> bool {
         let key = key.to_string();
         self.view.actions.iter().any(|a| a.key == key)
+    }
+
+    /// `doc` gives the description of a procedure.
+    pub fn keys(&self, doc: impl Fn(&str) -> Option<String>) -> Vec<Key> {
+        if self.filter_editing {
+            return vec![
+                Key::new(
+                    "",
+                    "type to filter",
+                    "Type to show only the rows with this text",
+                ),
+                Key::new(
+                    "enter",
+                    "enter keep",
+                    "Keep the filter and go back to the rows",
+                ),
+                Key::new("esc", "esc clear", "Clear the filter"),
+            ];
+        }
+        let mut keys = match self.filter.is_empty() {
+            true => vec![Key::new("esc q", "esc back", "Go back")],
+            false => vec![
+                Key::new("esc", "esc clear filter", "Clear the filter"),
+                Key::new("q", "", "Go back"),
+            ],
+        };
+        let has_rows = self.column_count > 0 && !self.table_items.is_empty();
+        if has_rows {
+            keys.push(Key::new("↑ ↓ j k", "jk move", "Select another row"));
+        }
+        if !self.is_action('r') {
+            // As wide as the other, so that the bar does not move.
+            let short = if self.fetching {
+                "⟳ refresh"
+            } else {
+                "r refresh"
+            };
+            keys.push(Key::new("r", short, "Fetch the data again now"));
+        }
+        if self.can_filter() {
+            keys.push(Key::new(
+                "/",
+                "/ filter",
+                "Show only the rows with some text",
+            ));
+        }
+        if has_rows && !self.is_action('s') {
+            let turns = !self.is_action('S');
+            let short = if turns { "s/S sort" } else { "s sort" };
+            keys.push(Key::new("s", short, "Sort by the next column"));
+            if turns {
+                keys.push(Key::new(
+                    "S",
+                    "",
+                    "Turn the order of the sorted column around",
+                ));
+            }
+        } else if has_rows && self.sort.is_some() && !self.is_action('S') {
+            let does = "Turn the order of the sorted column around";
+            keys.push(Key::new("S", "S sort", does));
+        }
+        if self.tab_count > 0 {
+            keys.push(Key::new("tab", "tab next tab", "Go to the next tab"));
+        }
+        // Only those that `on_key` gets to.
+        let mut taken = vec!["j", "k", "q", "?"];
+        for action in &self.view.actions {
+            if action.key.chars().count() != 1 || taken.contains(&action.key.as_str()) {
+                continue;
+            }
+            taken.push(&action.key);
+            let short = format!("{} {}", action.key, action.run);
+            let doc = doc(&action.run).unwrap_or_default();
+            let does = match doc.lines().next() {
+                Some(first) => format!("{}: {first}", action.run),
+                None => action.run.clone(),
+            };
+            keys.push(Key::new(&action.key, &short, &does));
+        }
+        keys
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
@@ -235,12 +313,12 @@ impl ViewScreen {
                 return Nav::None;
             }
             KeyCode::Esc | KeyCode::Char('q') => return Nav::Back,
-            KeyCode::Char('/') if self.filterable && !self.is_action('/') => {
+            KeyCode::Char('/') if self.can_filter() => {
                 self.filter_editing = true;
                 return Nav::None;
             }
             KeyCode::Char('s') if !self.table_items.is_empty() && !self.is_action('s') => {
-                let cols = self.column_count();
+                let cols = self.column_count;
                 self.sort = Some(match self.sort {
                     None => (0, true),
                     Some((i, asc)) if i + 1 < cols => (i + 1, asc),
@@ -308,26 +386,11 @@ impl ViewScreen {
         let layout = self.view.layout.clone();
         let mut first_table = true;
         self.links = Links::default();
+        self.column_count = 0;
         self.render_node(&layout, frame, main, &mut first_table);
 
-        let mut hints = String::from(" esc back   jk move");
-        if !self.is_action('r') {
-            hints.push_str("   r refresh");
-        }
-        if self.filterable && !self.is_action('/') {
-            hints.push_str("   / filter");
-        }
-        // `S` only turns around what `s` has sorted.
-        if !self.table_items.is_empty() && !self.is_action('s') {
-            hints.push_str(match self.is_action('S') {
-                true => "   s sort",
-                false => "   s/S sort",
-            });
-        }
-        for a in &self.view.actions {
-            hints.push_str(&format!("   {} {}", a.key, a.run));
-        }
-        if self.fetching {
+        let mut hints = keys::bar("?", &self.keys(|_| None));
+        if self.fetching && self.is_action('r') {
             hints.push_str("   ⟳ refreshing…");
         }
         super::hint_bar(frame, bar, &hints);
@@ -430,6 +493,7 @@ impl ViewScreen {
                 if is_focus {
                     *first_table = false;
                     self.filterable = *filter;
+                    self.column_count = cols.len();
                     if self.sort.is_none()
                         && let Some(col) = sort
                         && let Some(i) = cols.iter().position(|c| c == col)

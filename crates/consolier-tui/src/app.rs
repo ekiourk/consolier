@@ -138,6 +138,8 @@ pub struct App {
     pub screens: Vec<Screen>,
     pub confirm: Option<Confirm>,
     pub palette: Option<Palette>,
+    /// How far the window with the keys is scrolled, if it is open.
+    pub keys_window: Option<u16>,
     pub konami: KonamiDetector,
     pub logs: Arc<LogBuffer>,
     pub logs_open: bool,
@@ -173,6 +175,7 @@ impl App {
             screens: vec![home],
             confirm: None,
             palette: None,
+            keys_window: None,
             konami: KonamiDetector::default(),
             logs,
             logs_open: false,
@@ -442,8 +445,40 @@ impl App {
         }
     }
 
+    /// Whether the current screen takes what is typed as text.
+    pub(crate) fn is_typing(&self) -> bool {
+        match self.screens.last() {
+            Some(Screen::Form(_)) => true,
+            Some(Screen::View(v)) => v.is_typing(),
+            _ => false,
+        }
+    }
+
     pub(crate) fn on_key(&mut self, key: KeyEvent) {
         if key.kind != KeyEventKind::Press {
+            return;
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            self.quit = true;
+            return;
+        }
+        // The window with the keys takes all of them, so that trying one out
+        // does not run anything.
+        if let Some(scroll) = self.keys_window {
+            self.konami = Default::default();
+            self.keys_window = match key.code {
+                KeyCode::Esc | KeyCode::Char('q') => None,
+                KeyCode::Char('?') | KeyCode::F(1) => {
+                    tracing::debug!(target: "ui", "open help");
+                    self.screens.push(Screen::Help(HelpScreen::new()));
+                    None
+                }
+                KeyCode::Down | KeyCode::Char('j') => Some(scroll.saturating_add(1)),
+                KeyCode::Up | KeyCode::Char('k') => Some(scroll.saturating_sub(1)),
+                KeyCode::Home | KeyCode::Char('g') => Some(0),
+                KeyCode::End | KeyCode::Char('G') => Some(u16::MAX),
+                _ => Some(scroll),
+            };
             return;
         }
         // F12 drives the drawer's visibility AND focus (the VS Code
@@ -496,29 +531,21 @@ impl App {
             }
             return;
         }
-        // `?` is the help key (F1 works too, in terminals that pass it
+        // `?` shows the keys (F1 works too, in terminals that pass it
         // through). `?` stays typeable wherever text input is live: forms,
         // the palette, a view's filter line.
-        let typing = match self.screens.last() {
-            Some(Screen::Form(_)) => true,
-            Some(Screen::View(v)) => v.is_typing(),
-            _ => false,
-        };
-        let help_key = key.code == KeyCode::F(1) || (key.code == KeyCode::Char('?') && !typing);
-        if help_key && !matches!(self.screens.last(), Some(Screen::Help(_))) {
-            tracing::debug!(target: "ui", "open help");
-            self.screens.push(Screen::Help(HelpScreen::new()));
+        // These take every key.
+        let asking = self.palette.is_some() || self.confirm.is_some();
+        let help_key =
+            key.code == KeyCode::F(1) || (key.code == KeyCode::Char('?') && !self.is_typing());
+        if help_key && !asking && !matches!(self.screens.last(), Some(Screen::Help(_))) {
+            self.keys_window = Some(0);
             return;
         }
         // The easter egg watches every key, everywhere, without consuming any.
         if self.konami.feed(key.code) && !matches!(self.screens.last(), Some(Screen::Spec(_))) {
             tracing::info!(target: "ui", "🥚 the spec viewer has been found");
             self.screens.push(Screen::Spec(SpecScreen::new(&self.deck)));
-            return;
-        }
-        // Global: ctrl-c quits, confirm modal eats keys first.
-        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
-            self.quit = true;
             return;
         }
         // Palette eats keys while open.
@@ -858,6 +885,8 @@ mod tests {
     async fn a_run_that_ends_while_help_is_open_shows_its_result() {
         let mut tui = tui();
         tui.run("first");
+        // The keys, then the manual.
+        tui.press(KeyCode::Char('?'));
         tui.press(KeyCode::Char('?'));
         tui.finish_call.notify_one();
         tui.next_run_ends().await;

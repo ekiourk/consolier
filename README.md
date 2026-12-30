@@ -111,7 +111,7 @@ RWRdK3kFAxrzQXq9OTTXSqw6if1IJ9HW2BXdKONDdTpPiWM3yX3nL30R
 
 Documentation lives in [`docs/`](docs/) as plain Markdown, written once and
 rendered three ways: as [a web book](https://ekiourk.github.io/consolier/),
-inside the app (press `?`), and as the generated man page. Start with
+inside the app (press `?` twice), and as the generated man page. Start with
 [Quickstart](docs/QUICKSTART.md) and [Philosophy](docs/PHILOSOPHY.md).
 [CHANGELOG.md](CHANGELOG.md) lists what changed and what to do when upgrading.
 The [Gallery](docs/GALLERY.md) shows the decks in [`decks/`](decks), which you can

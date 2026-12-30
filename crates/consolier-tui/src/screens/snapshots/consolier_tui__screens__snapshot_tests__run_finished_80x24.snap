@@ -25,4 +25,4 @@ expression: "render(80, 24, |f| screen.render(f))"
 │                              ││                                              │
 │                              ││                                              │
 └──────────────────────────────┘└──────────────────────────────────────────────┘
- esc back   ←→ steps   jk scroll   state flapped once
+ ? keys   esc back   ←→ steps   jk scroll   state flapped once

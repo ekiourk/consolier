@@ -17,4 +17,4 @@ expression: run.shown()
 │                                      ││                                                          │
 │                                      ││                                                          │
 └──────────────────────────────────────┘└──────────────────────────────────────────────────────────┘
- esc back   ←→ steps   jk scroll   o raw output   params: {}
+ ? keys   esc back   ←→ steps   jk scroll   o raw output   params: {}

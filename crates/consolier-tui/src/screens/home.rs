@@ -5,6 +5,7 @@ use ratatui::layout::{Constraint, Layout};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
 
+use super::keys::{self, Key};
 use crate::app::Nav;
 use crate::data;
 use crate::theme;
@@ -95,6 +96,24 @@ impl HomeScreen {
         self.state.select(Some(i as usize));
     }
 
+    pub fn keys(&self) -> Vec<Key> {
+        vec![
+            Key::new("↑ ↓ j k", "↑↓/jk move", "Select another entry"),
+            Key::new(
+                "enter",
+                "enter open",
+                "Open the view, or the form of the procedure",
+            ),
+            Key::new(
+                "a",
+                "a run-all section",
+                "Run every procedure of this section, except those that ask first",
+            ),
+            Key::new("/ p", "/ palette", "Jump to any view or procedure"),
+            Key::new("esc q", "q quit", "Quit"),
+        ]
+    }
+
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
         match key.code {
             KeyCode::Char('q') | KeyCode::Esc => Nav::Quit,
@@ -182,10 +201,7 @@ impl HomeScreen {
                 .block(Block::bordered()),
             right,
         );
-        super::hint_bar(
-            frame,
-            bar,
-            " ↑↓/jk move   enter open   a run-all section   / palette   F12 logs   ? help   q quit",
-        );
+        let hints = format!("{}   F12 logs", keys::bar("?", &self.keys()));
+        super::hint_bar(frame, bar, &hints);
     }
 }
