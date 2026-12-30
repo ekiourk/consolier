@@ -41,6 +41,9 @@ consolier deck new tour --template demo
 
 ## A service in Kubernetes
 
+![Four pods of a service, one of which keeps crashing: a red check, its details,
+its deployment without a ready copy, and two recent warnings.](images/kubernetes.png)
+
 One service in your cluster: whether its pods and deployments are healthy, the
 details of the selected pod, and recent warnings. `l` shows a pod's logs, and
 `x` restarts a deployment after asking.
@@ -56,6 +59,9 @@ namespace, and the label of your pods and deployments. Then open it with
 [Its files](https://github.com/ekiourk/consolier/tree/master/decks/kubernetes)
 
 ## A Linux machine
+
+![A table of systemd units with a failed backup, its details, and the journal that
+says why: the disk is full.](images/linux-host.png)
 
 The systemd units of a machine with actions to restart and stop them, and its
 disks, network, updates and journal. It needs a Linux machine with systemd.

@@ -1,0 +1,14 @@
+#!/bin/sh
+# Answers for a made-up machine, for the picture of the linux-host deck.
+[ "$1" = list-units ] || { echo "not in the picture: systemctl $*" >&2; exit 1; }
+cat <<'END'
+[{"unit":"backup.service","load":"loaded","active":"failed","sub":"failed","description":"Nightly backup"},
+{"unit":"backup.timer","load":"loaded","active":"active","sub":"waiting","description":"Nightly backup at 02:00"},
+{"unit":"cron.service","load":"loaded","active":"active","sub":"running","description":"Command scheduler"},
+{"unit":"dbus.service","load":"loaded","active":"active","sub":"running","description":"D-Bus message bus"},
+{"unit":"fstrim.service","load":"loaded","active":"inactive","sub":"dead","description":"Discard unused blocks"},
+{"unit":"nginx.service","load":"loaded","active":"active","sub":"running","description":"Web server"},
+{"unit":"postgresql.service","load":"loaded","active":"active","sub":"running","description":"PostgreSQL database"},
+{"unit":"sshd.service","load":"loaded","active":"active","sub":"running","description":"OpenSSH server"},
+{"unit":"systemd-journald.service","load":"loaded","active":"active","sub":"running","description":"Journal service"}]
+END

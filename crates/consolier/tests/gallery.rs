@@ -61,6 +61,18 @@ fn every_picture_exists_and_is_used() {
 }
 
 #[test]
+fn every_entry_has_a_picture_that_can_be_made_again() {
+    let page = page();
+    let tapes = files("scripts/pictures");
+    for entry in page.split("\n## ").skip(1) {
+        let deck = all_between(entry, DECKS, ')')[0];
+        let pictures = all_between(entry, "](images/", '.');
+        assert_eq!(pictures, [deck], "the picture of {deck}");
+        assert!(tapes.contains(&format!("{deck}.tape")), "{deck}");
+    }
+}
+
+#[test]
 fn every_deck_it_opens_from_a_copy_of_the_repository_is_valid() {
     let page = page();
     let decks = all_between(&page, "--deck consolier/", '\n');
