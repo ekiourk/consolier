@@ -22,7 +22,8 @@ Every procedure ends in exactly one of `OK WARN FAIL SKIP ERROR`.
 `warn_only` exists to say "this is an environment gap, not a defect": a
 missing optional tool must not read as a broken system. `SKIP` always carries
 its reason. Exit codes follow the same contract headless (0 OK/WARN, 1 FAIL,
-2 ERROR), so a deck doubles as a CI check without translation.
+2 ERROR, 3 if everything was skipped), so a deck doubles as a CI check without
+translation.
 
 ## Destructive is explicit
 

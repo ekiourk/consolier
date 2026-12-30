@@ -18,7 +18,7 @@ service endpoint, or a plugin.
 | `includes` | globs for section files |
 | `profiles` | named overlays; `defaults` is the base, `--profile X` deep-merges X over it |
 | `connections` | named typed endpoints (below) |
-| `requires` | `{plugins: [...], env: [...], commands: [...]}`; missing entries refuse the deck or skip the procedure |
+| `requires` | `{plugins: [...], env: [...], commands: [...]}`; what the deck needs of the machine; it does not open or run without (below) |
 | `theme` | `{palette: {ok/warn/fail/skip/muted/accent: color}}` |
 
 Connections: `kubernetes` (context, namespace, kubeconfig), `postgres` (url),
@@ -105,6 +105,18 @@ them as they are.
   steps: [...]
   output: [{widget: log, from: "step-id [| jq]"}]
 ```
+
+`requires`: what the procedure needs of the machine. If anything is missing, no
+step runs and the verdict is SKIP, with all that is missing as the reason. The
+same field in `deck.yaml` refuses the whole deck instead. `consolier validate`
+does not look, so that CI can check a deck without having its tools.
+
+- `commands`: programs on the `PATH` or in `/usr/local/sbin`, `/usr/sbin` or
+  `/sbin`, where `sudo` finds them, or the path of one. They are not run.
+- `env`: variables that are set and not empty.
+- `plugins`: installed ones.
+- `connections` (procedures only): names in the deck's `connections`. An unknown
+  one is an error of the deck. Whether it answers is not checked.
 
 `headless_only`: for checks meant for CI or cron that would clutter the menu.
 The TUI palette still lists them, and `consolier run`, `run --section` and

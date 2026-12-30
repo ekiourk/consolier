@@ -542,13 +542,14 @@ fn prepare(outcome: consolier::ValidateOutcome, profile: Option<&str>) -> anyhow
     let mut profile =
         consolier_spec::resolve_profile(&deck, profile).map_err(|e| anyhow::anyhow!(e))?;
     if let Some(requires) = &deck.meta.requires {
-        for plugin in &requires.plugins {
-            if consolier_plugin::PluginManager::find_binary(plugin).is_none() {
-                anyhow::bail!(
-                    "this deck requires plugin {plugin:?}, which is not installed; \
-                     run `consolier plugin install {plugin}`"
-                );
-            }
+        let missing = consolier_core::missing_requirements(
+            &requires.commands,
+            &requires.env,
+            &requires.plugins,
+            |name| consolier_plugin::PluginManager::find_binary(name).is_some(),
+        );
+        if !missing.is_empty() {
+            anyhow::bail!("this deck needs {}", missing.join("; "));
         }
     }
     let mut secrets = consolier_core::resolve_refs(&mut profile).map_err(|e| anyhow::anyhow!(e))?;
