@@ -9,6 +9,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::widgets::{Block, Cell, Gauge, Paragraph, Row, Table, TableState, Wrap};
 use serde_json::Value;
 
+use super::columns;
 use super::markdown::Markdown;
 use crate::app::Nav;
 use crate::data;
@@ -379,6 +380,10 @@ impl ViewScreen {
                 let (cols, mut rows, mut items) = data::table_rows(&raw_value, columns);
                 let (_, shown_rows, _) = data::table_rows(&shown_value, columns);
                 let mut display_rows = shown_rows;
+                let names: Vec<String> = cols.iter().map(|c| self.redact.redact_str(c)).collect();
+                // From all rows, so that columns stay in place while filtering.
+                let wanted = columns::all_wanted(&names, &display_rows);
+                let widths = columns::share(&wanted, area.width.saturating_sub(2));
                 let total = rows.len();
                 let is_focus = *first_table;
                 if is_focus {
@@ -420,13 +425,16 @@ impl ViewScreen {
                     self.selected_original = order.get(sel).copied().unwrap_or(0);
                     self.table_items = items.clone();
                 }
-                let header = Row::new(cols.iter().map(|c| Cell::from(self.redact.redact_str(c))))
-                    .style(theme::title_style());
+                let names = names.iter().zip(&widths);
+                let header = names.map(|(name, width)| Cell::from(columns::cut(name, *width)));
+                let header = Row::new(header).style(theme::title_style());
                 let rows: Vec<Row> = display_rows
-                    .into_iter()
+                    .iter()
                     .enumerate()
                     .map(|(i, cells)| {
-                        let mut row = Row::new(cells.into_iter().map(Cell::from));
+                        let cells = cells.iter().zip(&widths);
+                        let cells = cells.map(|(c, width)| Cell::from(columns::cut(c, *width)));
+                        let mut row = Row::new(cells);
                         if let Some(h) = highlight
                             && let Some(item) = items.get(i)
                             && let Ok(out) = consolier_expr::jq_eval(&h.when, item)
@@ -437,7 +445,6 @@ impl ViewScreen {
                         row
                     })
                     .collect();
-                let widths = vec![Constraint::Fill(1); cols.len().max(1)];
                 let count = rows.len();
                 let mut title = format!(" {from} ({count}/{total}) ");
                 if is_focus && (!self.filter.is_empty() || self.filter_editing) {
@@ -454,6 +461,7 @@ impl ViewScreen {
                     let name = self.redact.redact_str(name);
                     title.push_str(&format!("↕{name}{} ", if asc { "↑" } else { "↓" }));
                 }
+                let widths = widths.iter().map(|w| Constraint::Length(*w));
                 let table = Table::new(rows, widths)
                     .header(header)
                     .row_highlight_style(theme::selected_style())

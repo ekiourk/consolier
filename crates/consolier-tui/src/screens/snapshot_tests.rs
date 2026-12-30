@@ -974,3 +974,37 @@ fn view_shows_text_as_it_is() {
     let shown = markdown_view(json!({"type": "text", "from": "notes"}));
     assert!(shown.contains("│## Today "), "{shown}");
 }
+
+/// A table of pods in a pane of this width, as drawn.
+fn pods_table(width: u16) -> String {
+    let view: View = serde_json::from_value(json!({
+        "name": "Pods",
+        "sources": {"pods": {"exec": {"cmd": ["true"]}}},
+        "layout": {"widget": {"type": "table", "from": "pods | .json", "columns": ["name", "ready", "message"]}},
+    }))
+    .unwrap();
+    let mut screen = ViewScreen::new(view, &Redactor::default());
+    let mut data = IndexMap::new();
+    data.insert(
+        "pods".to_string(),
+        json!({"json": [{"name": "web-6b94ff9fbd-7b6cm", "ready": "1/1", "message": "answers every request within 20 ms"}]}),
+    );
+    screen.set_snapshot(data);
+    render(width, 8, |f| screen.render(f)).to_string()
+}
+
+#[test]
+fn view_table_gives_long_cells_the_space_that_short_ones_leave() {
+    let shown = pods_table(64);
+    assert!(shown.contains("web-6b94ff9fbd-7b6cm"), "{shown}");
+    assert!(
+        shown.contains("answers every request within 20 ms"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn view_table_marks_cells_that_are_cut() {
+    let shown = pods_table(50);
+    assert!(shown.contains("answers every reques…│"), "{shown}");
+}
