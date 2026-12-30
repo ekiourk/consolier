@@ -31,7 +31,7 @@ fn deck() -> Deck {
     }
 }
 
-fn app() -> App {
+pub(super) fn app() -> App {
     let (events, _) = tokio::sync::mpsc::unbounded_channel();
     let redact = Redactor::default();
     App::new(

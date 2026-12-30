@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Web addresses on the screen are links.** They are underlined, and most
+  terminals open them with ctrl+click. An address that may be cut off is not a
+  link.
+
 ## 1.0.0-rc.4 (2026-12-30)
 
 Changes since 1.0.0-rc.3.

@@ -3,6 +3,7 @@
 
 mod app;
 mod data;
+mod links;
 mod screens;
 mod show;
 mod theme;

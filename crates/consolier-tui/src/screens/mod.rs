@@ -28,6 +28,7 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Clear, Paragraph};
 
 use crate::app::{App, Screen};
+use crate::links;
 use crate::theme;
 
 pub fn render(app: &mut App, frame: &mut Frame) {
@@ -50,6 +51,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     if app.logs_open {
         render_log_drawer(app, frame);
     }
+    links::mark(frame.buffer_mut());
 }
 
 /// The Quake-style console: the newest logs, over whatever screen is active.

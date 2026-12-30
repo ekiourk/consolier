@@ -55,6 +55,13 @@ Runs add: `←→` (or `h`/`l`) to select a step, `r` for its formatted or raw
 result, enter to fold a branch of a tree, `o` for the declared output or everything printed, `jk` to scroll,
 `g`/`G` for the top or the end, and tab to move between several output panels.
 
+## Links
+
+Addresses that start with `http://` or `https://` are underlined and can be
+opened, in most terminals with ctrl+click. One that is cut off, reaches the
+edge of its panel or contains a masked secret is not a link, because it would
+lead to the wrong place. Terminals that do not support links show the text only.
+
 ## The log drawer (F12)
 
 The drawer shows everything the app does, down to DEBUG, always: connector

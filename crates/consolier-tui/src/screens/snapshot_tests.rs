@@ -19,7 +19,7 @@ use super::home::HomeScreen;
 use super::run::RunScreen;
 use super::section_run::SectionRunScreen;
 use super::view::ViewScreen;
-use crate::app::Nav;
+use crate::app::{Nav, Screen};
 
 pub(super) fn render(width: u16, height: u16, draw: impl FnOnce(&mut ratatui::Frame)) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
@@ -1203,4 +1203,40 @@ fn view_highlights_rows_of_every_table() {
     let rows = json!([{"n": 1}, {"n": 2}, {"n": 3}]);
     let mut screen = highlighted_tables(2, ".n == 3", &rows);
     assert_eq!(highlighted(&mut screen, 16), ["3", "3"]);
+}
+
+#[test]
+fn addresses_in_every_panel_of_a_view_are_links() {
+    let view: View = serde_json::from_value(json!({
+        "name": "Links",
+        "sources": {"rows": {"exec": {"cmd": ["true"]}}, "log": {"exec": {"cmd": ["true"]}}},
+        "layout": {"direction": "vertical", "children": [
+            {"widget": {"type": "table", "from": "rows", "columns": ["name", "url"]}},
+            {"widget": {"type": "keyvalue", "from": "rows | .[$selected]"}},
+            {"widget": {"type": "log", "from": "log"}},
+        ]},
+    }))
+    .unwrap();
+    let mut screen = ViewScreen::new(view, &Redactor::default());
+    screen.set_snapshot(IndexMap::from([
+        (
+            "rows".to_string(),
+            json!([{"name": "web", "url": "https://a.example/web"}]),
+        ),
+        (
+            "log".to_string(),
+            json!("INFO see https://a.example/runs/7, then wait"),
+        ),
+    ]));
+    let mut app = super::headless_only_tests::app();
+    app.screens.push(Screen::View(Box::new(screen)));
+    let shown = render(60, 15, |f| super::render(&mut app, f));
+    let links = shown.split("\x1b]8;id=url;").skip(1);
+    let links = links.filter_map(|link| Some(link.split_once('\x1b')?.0));
+    let wanted = [
+        "https://a.example/web",
+        "https://a.example/web",
+        "https://a.example/runs/7",
+    ];
+    assert_eq!(links.collect::<Vec<_>>(), wanted, "{shown}");
 }
