@@ -1,15 +1,26 @@
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::LazyLock;
 
 use clap::{Parser, Subcommand};
 use consolier_core::{RunEvent, RunOptions, exit_code, to_markdown};
 use tokio_util::sync::CancellationToken;
 
+/// The package version. A test build from CI adds where it came from, such as
+/// `1.0.0+pr24.228e670`.
+static VERSION: LazyLock<String> = LazyLock::new(|| {
+    let package = env!("CARGO_PKG_VERSION");
+    match option_env!("CONSOLIER_BUILD") {
+        Some(build) => format!("{package}+{build}"),
+        None => package.to_string(),
+    }
+});
+
 #[derive(Parser)]
 #[command(
     name = "consolier",
-    version,
+    version = VERSION.as_str(),
     about = "A declarative operations console for the terminal"
 )]
 struct Cli {
@@ -793,7 +804,7 @@ fn init_logging(ring: Option<std::sync::Arc<consolier_core::obs::LogBuffer>>, st
 }
 
 fn cmd_doctor(deck_dir: &Path) -> anyhow::Result<ExitCode> {
-    println!("consolier {}", env!("CARGO_PKG_VERSION"));
+    println!("consolier {}", *VERSION);
     let registry = full_registry(consolier_core::Redactor::default());
     println!("connectors: {}", registry.kinds().join(", "));
 
