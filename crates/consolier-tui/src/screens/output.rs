@@ -42,6 +42,8 @@ pub struct TableBody {
     pub rows: Vec<Vec<String>>,
     /// How many rows the data has.
     pub all_rows: usize,
+    /// Anything else to know about what is left out.
+    pub note: Option<&'static str>,
     pub state: TableState,
 }
 
@@ -144,7 +146,14 @@ impl Panel {
             // Leave at least half the pane to the body.
             let inner = block.inner(area);
             let mut lines = data::wrap(&self.facts, inner.width.max(1) as usize);
-            lines.truncate(MAX_FACT_LINES.min(inner.height as usize / 2));
+            let shown = MAX_FACT_LINES.min(inner.height as usize / 2);
+            if lines.len() > shown {
+                lines.truncate(shown);
+                if let Some(last) = lines.last_mut() {
+                    let mut cut = data::wrap(last, inner.width.saturating_sub(1).max(1) as usize);
+                    *last = format!("{}…", cut.swap_remove(0).trim_end());
+                }
+            }
             let height = lines.len() as u16;
             let facts = Paragraph::new(lines.join("\n")).style(theme::title_style());
             frame.render_widget(facts, Rect { height, ..inner });
@@ -221,7 +230,7 @@ pub fn select(
 impl TableBody {
     fn render(&mut self, frame: &mut Frame, area: Rect, block: Block, title: &str) {
         let columns = &self.columns[..self.fitting(block.inner(area).width)];
-        let mut notes = Vec::new();
+        let mut notes: Vec<String> = self.note.iter().map(|n| n.to_string()).collect();
         if self.all_columns > columns.len() {
             notes.push(format!("{} of {} columns", columns.len(), self.all_columns));
         }

@@ -10,6 +10,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
+use super::json;
 use crate::data;
 use crate::theme;
 
@@ -39,9 +40,16 @@ impl Markdown {
         };
         // Masked before markup is taken out, as object keys are not yet.
         let text = redact.redact_str(&data::as_lines(value).join("\n"));
-        match is_data {
-            true => Markdown::new(&format!("```\n{text}")),
-            false => Markdown::new(&text),
+        if !is_data {
+            return Markdown::new(&text);
+        }
+        let item = |line: &str| Item {
+            line: json::colored(line),
+            indent: Some(line.len() - line.trim_start().len() + 2),
+        };
+        Markdown {
+            items: text.lines().map(item).collect(),
+            ..Markdown::default()
         }
     }
 
@@ -75,22 +83,28 @@ pub struct Item {
 /// one item, so that they can be wrapped to any width.
 pub fn parse_page(text: &str) -> Vec<Item> {
     let mut out = Vec::new();
-    let mut in_code = false;
+    // How many backticks opened the code block we are in.
+    let mut fence: Option<usize> = None;
     // Where the list items around the current line start.
     let mut levels: Vec<usize> = Vec::new();
     // The terminal does not draw tabs.
     let text = text.replace('\t', "    ");
     let mut lines = text.lines().peekable();
     while let Some(raw) = lines.next() {
-        if raw.trim_start().starts_with("```") {
-            in_code = !in_code;
-            continue;
-        }
-        if in_code {
+        if let Some(opened) = fence {
+            let backticks = raw.trim();
+            if backticks.len() >= opened && backticks.chars().all(|c| c == '`') {
+                fence = None;
+                continue;
+            }
             out.push(Item {
                 line: Line::styled(format!("  {raw}"), theme::token_style("accent")),
                 indent: None,
             });
+            continue;
+        }
+        fence = fence_of(raw);
+        if fence.is_some() {
             continue;
         }
         if raw.trim_start().starts_with('|') {
@@ -167,7 +181,15 @@ fn continues(line: &str, in_list: bool) -> bool {
         || starts_item
         || heading(line).is_some()
         || start.starts_with('|')
-        || start.starts_with("```"))
+        || fence_of(line).is_some())
+}
+
+/// The number of backticks, if the line opens a code block.
+fn fence_of(line: &str) -> Option<usize> {
+    let line = line.trim_start();
+    let language = line.trim_start_matches('`');
+    let backticks = line.len() - language.len();
+    (backticks >= 3 && !language.contains('`')).then_some(backticks)
 }
 
 /// The level and text of a heading.
@@ -227,8 +249,13 @@ pub fn wrap_item(item: &Item, width: usize) -> Vec<Line<'static>> {
         end = end.max(start + 1);
         if end < chars.len() {
             // `end` itself may be the space to break at.
-            let space = chars[start..=end].iter().rposition(|(c, _)| *c == ' ');
-            end = space.filter(|at| *at > 0).map_or(end, |at| start + at);
+            let line = &chars[start..=end];
+            let space = line.iter().rposition(|(c, _)| *c == ' ');
+            // Not in the indentation, which would leave an empty line.
+            let text = line.iter().position(|(c, _)| *c != ' ');
+            end = space
+                .filter(|at| Some(*at) > text)
+                .map_or(end, |at| start + at);
         }
         let mut spans = vec![Span::raw(" ".repeat(margin))];
         for part in chars[start..end].chunk_by(|a, b| a.1 == b.1) {
@@ -245,150 +272,168 @@ pub fn wrap_item(item: &Item, width: usize) -> Vec<Line<'static>> {
 }
 
 /// A Markdown table block, rendered with aligned columns. The first row is
-/// the header; separator rows become a rule. The last column is wrapped.
+/// the header; a separator below it becomes a rule. The last column is wrapped.
 fn render_table(rows: &[&str], out: &mut Vec<Item>) {
-    let parse = |row: &str| -> Vec<String> {
-        row.trim()
-            .trim_start_matches('|')
-            .trim_end_matches('|')
-            .split('|')
-            .map(|c| c.trim().to_string())
-            .collect()
+    let cells = |row: &&str| -> Vec<Line<'static>> {
+        let row = row.trim().trim_start_matches('|').trim_end_matches('|');
+        let cells = row.split('|');
+        cells.map(|c| Line::from(inline_spans(c.trim()))).collect()
     };
-    let is_separator = |cells: &[String]| {
-        !cells.is_empty()
-            && cells
-                .iter()
-                .all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':')))
+    let is_rule = |row: &&str| {
+        let mut cells = row.trim().trim_matches('|').split('|').map(str::trim);
+        cells.all(|c| !c.is_empty() && c.chars().all(|c| matches!(c, '-' | ':')))
     };
-    let parsed: Vec<Vec<String>> = rows.iter().map(|r| parse(r)).collect();
+    let has_rule = rows.get(1).is_some_and(is_rule);
+    let mut parsed: Vec<Vec<Line>> = rows.iter().map(cells).collect();
+    if has_rule {
+        parsed.remove(1);
+    }
 
-    let mut widths: Vec<usize> = Vec::new();
-    for cells in parsed.iter().filter(|c| !is_separator(c)) {
-        for (i, cell) in cells.iter().enumerate() {
-            let w = plain_width(cell);
-            if i >= widths.len() {
-                widths.push(w);
-            } else if w > widths[i] {
-                widths[i] = w;
+    let columns = parsed.iter().map(Vec::len).max().unwrap_or(0);
+    let mut widths = vec![0; columns];
+    for (i, cell) in parsed.iter().flat_map(|row| row.iter().enumerate()) {
+        widths[i] = widths[i].max(cell.width());
+    }
+    let total: usize = widths.iter().sum::<usize>() + columns.saturating_sub(1) * 2;
+
+    for (at, cells) in parsed.into_iter().enumerate() {
+        let last = cells.len().saturating_sub(1);
+        let mut spans = Vec::new();
+        for (i, cell) in cells.into_iter().enumerate() {
+            let pad = widths[i] - cell.width() + 2;
+            let header = |span: Span<'static>| match at {
+                0 => span.patch_style(theme::title_style()),
+                _ => span,
+            };
+            spans.extend(cell.spans.into_iter().map(header));
+            if i < last {
+                spans.push(Span::raw(" ".repeat(pad)));
             }
         }
-    }
-    let total: usize = widths.iter().sum::<usize>() + widths.len().saturating_sub(1) * 2;
-
-    let mut header_done = false;
-    for cells in &parsed {
-        if is_separator(cells) {
+        out.push(Item {
+            line: Line::from(spans),
+            indent: Some(widths[..last].iter().map(|w| w + 2).sum()),
+        });
+        if at == 0 && has_rule {
             out.push(Item {
                 line: Line::styled("─".repeat(total), theme::token_style("muted")),
                 indent: None,
             });
-            continue;
         }
-        let mut spans = Vec::new();
-        for (i, cell) in cells.iter().enumerate() {
-            if i > 0 {
-                spans.push(Span::raw("  "));
-            }
-            if header_done {
-                spans.extend(inline_spans(cell));
-            } else {
-                spans.push(Span::styled(cell.clone(), theme::title_style()));
-            }
-            let pad = widths
-                .get(i)
-                .copied()
-                .unwrap_or(0)
-                .saturating_sub(plain_width(cell));
-            if pad > 0 && i + 1 < cells.len() {
-                spans.push(Span::raw(" ".repeat(pad)));
-            }
-        }
-        let before_last = widths.iter().take(cells.len().saturating_sub(1));
-        out.push(Item {
-            line: Line::from(spans),
-            indent: Some(before_last.map(|w| w + 2).sum()),
-        });
-        header_done = true;
     }
 }
 
-/// Display width of a cell with inline markup stripped.
-fn plain_width(cell: &str) -> usize {
-    inline_spans(cell)
-        .iter()
-        .map(|s| s.content.chars().count())
-        .sum()
+/// The length of some markup and what it shows.
+type Inline = (usize, Vec<Span<'static>>);
+
+/// Openers known to have no end in the rest of the text. Without this, each
+/// of many would search a long text to its end.
+#[derive(Default)]
+struct Unclosed {
+    /// Numbers of backticks.
+    code: Vec<usize>,
+    bold: bool,
+    link: bool,
 }
 
 /// Inline Markdown: `code`, **bold**, and [text](url) (the URL is dropped —
-/// a terminal page cannot follow it anyway).
+/// a terminal page cannot follow it anyway). Markup without an end is text.
 fn inline_spans(raw: &str) -> Vec<Span<'static>> {
     let mut spans = Vec::new();
-    let mut current = String::new();
-    let mut bold = false;
-    let mut code = false;
-    let style_of = |bold: bool, code: bool| {
-        let mut style = Style::default();
-        if code {
-            style = style.fg(theme::accent());
-        }
-        if bold {
-            style = style.add_modifier(Modifier::BOLD);
-        }
-        style
-    };
-    let mut chars = raw.chars().peekable();
-    macro_rules! flush {
-        ($bold:expr, $code:expr) => {
-            if !current.is_empty() {
-                spans.push(Span::styled(
-                    std::mem::take(&mut current),
-                    style_of($bold, $code),
-                ));
-            }
+    let mut unclosed = Unclosed::default();
+    // Where the text that is not in a span yet starts.
+    let mut plain = 0;
+    let mut at = 0;
+    while let Some(found) = raw[at..].find(['`', '*', '[']) {
+        at += found;
+        let rest = &raw[at..];
+        let backticks = rest.len() - rest.trim_start_matches('`').len();
+        // The length to skip if it is only text.
+        let (opener, inline) = if backticks > 0 {
+            (backticks, code_span(rest, backticks, &mut unclosed))
+        } else if rest.starts_with("**") {
+            // As in 2**10.
+            let in_word = raw[..at].ends_with(char::is_alphanumeric);
+            let bold = (!in_word).then(|| bold_span(rest, &mut unclosed));
+            (2, bold.flatten())
+        } else {
+            (1, link_span(rest, &mut unclosed))
         };
-    }
-    while let Some(c) = chars.next() {
-        match c {
-            '`' => {
-                flush!(bold, code);
-                code = !code;
-            }
-            '*' if !code && chars.peek() == Some(&'*') => {
-                chars.next();
-                flush!(bold, code);
-                bold = !bold;
-            }
-            '[' if !code => {
-                // [text](url) → styled text, url dropped. Not a link? emit as-is.
-                let rest: String = chars.clone().collect();
-                if let Some(close) = rest.find("](")
-                    && let Some(end) = rest[close..].find(')')
-                {
-                    flush!(bold, code);
-                    let text: String = rest[..close].to_string();
-                    spans.push(Span::styled(
-                        text,
-                        Style::default()
-                            .fg(theme::accent())
-                            .add_modifier(Modifier::UNDERLINED),
-                    ));
-                    for _ in 0..close + end + 1 {
-                        chars.next();
-                    }
-                } else {
-                    current.push(c);
-                }
-            }
-            _ => current.push(c),
+        let Some((len, inner)) = inline else {
+            at += opener;
+            continue;
+        };
+        if plain < at {
+            spans.push(Span::raw(raw[plain..at].to_string()));
         }
+        spans.extend(inner);
+        at += len;
+        plain = at;
     }
-    flush!(bold, code);
-    if spans.is_empty() {
-        spans.push(Span::raw(String::new()));
+    if plain < raw.len() || spans.is_empty() {
+        spans.push(Span::raw(raw[plain..].to_string()));
     }
     spans
+}
+
+/// Code ends at the same number of backticks as it starts with.
+fn code_span(rest: &str, backticks: usize, unclosed: &mut Unclosed) -> Option<Inline> {
+    if unclosed.code.contains(&backticks) {
+        return None;
+    }
+    let mut at = backticks;
+    while let Some(found) = rest[at..].find('`') {
+        let end = at + found;
+        let run = rest[end..].len() - rest[end..].trim_start_matches('`').len();
+        at = end + run;
+        if run == backticks {
+            let code = &rest[backticks..end];
+            // Spaces that keep a backtick in the code apart from the others.
+            let inner = code.strip_prefix(' ').and_then(|c| c.strip_suffix(' '));
+            let code = inner.filter(|c| c.contains('`')).unwrap_or(code);
+            let style = Style::default().fg(theme::accent());
+            return Some((at, vec![Span::styled(code.to_string(), style)]));
+        }
+    }
+    unclosed.code.push(backticks);
+    None
+}
+
+fn bold_span(rest: &str, unclosed: &mut Unclosed) -> Option<Inline> {
+    let text = &rest[2..];
+    if unclosed.bold || text.starts_with(' ') {
+        return None;
+    }
+    let end = text.match_indices("**").map(|(at, _)| at).find(|at| {
+        let in_word = text[at + 2..].starts_with(char::is_alphanumeric);
+        *at > 0 && !text[..*at].ends_with(' ') && !in_word
+    });
+    let Some(end) = end else {
+        unclosed.bold = true;
+        return None;
+    };
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let inner = inline_spans(&text[..end]).into_iter();
+    Some((end + 4, inner.map(|s| s.patch_style(bold)).collect()))
+}
+
+fn link_span(rest: &str, unclosed: &mut Unclosed) -> Option<Inline> {
+    let text = &rest[1..];
+    let close = text.find(['[', ']'])?;
+    let url = text[close..].strip_prefix("](")?;
+    if unclosed.link {
+        return None;
+    }
+    let Some(end) = url.find(')') else {
+        unclosed.link = true;
+        return None;
+    };
+    let link = Style::default()
+        .fg(theme::accent())
+        .add_modifier(Modifier::UNDERLINED);
+    let inner = inline_spans(&text[..close]).into_iter();
+    let len = 1 + close + 2 + end + 1;
+    Some((len, inner.map(|s| s.patch_style(link)).collect()))
 }
 
 #[cfg(test)]
@@ -551,5 +596,69 @@ mod tests {
     #[test]
     fn tab_is_not_lost() {
         assert_eq!(wrapped("```\na\tb\n```\n", 80), ["  a    b"]);
+    }
+
+    #[track_caller]
+    fn assert_inline(raw: &str, shown: &str) {
+        let spans = inline_spans(raw);
+        let joined: String = spans.iter().map(|s| s.content.as_ref()).collect();
+        assert_eq!(joined, shown);
+    }
+
+    #[test]
+    fn text_after_a_link_with_wide_characters_is_complete() {
+        assert_inline("see [日本語](ü) and more", "see 日本語 and more");
+    }
+
+    #[test]
+    fn brackets_that_are_no_link_stay() {
+        assert_inline("- [ ] fix the [bug](u) now", "- [ ] fix the bug now");
+        assert_inline("values[0] and [doc](u) x", "values[0] and doc x");
+        assert_inline("open [ and [a](b", "open [ and [a](b");
+    }
+
+    #[test]
+    fn unpaired_markup_stays() {
+        assert_inline("2**10 and src/**/*.rs", "2**10 and src/**/*.rs");
+        assert_inline("use ` alone", "use ` alone");
+        assert_inline("a ** b ** c", "a ** b ** c");
+    }
+
+    #[test]
+    fn markup_inside_code_stays() {
+        assert_inline("`a**b**` and ``x ` y``", "a**b** and x ` y");
+    }
+
+    #[test]
+    fn code_fenced_within_one_line_does_not_open_a_block() {
+        let page = wrapped("```kubectl get pods```\n# Next\n", 80);
+        assert_eq!(page, ["kubectl get pods", "Next"]);
+    }
+
+    #[test]
+    fn longer_fence_can_hold_a_shorter_one() {
+        let page = wrapped("````\n```\nx\n```\n````\nend\n", 80);
+        assert_eq!(page, ["  ```", "  x", "  ```", "end"]);
+    }
+
+    #[test]
+    fn row_of_dashes_is_only_a_rule_below_the_header() {
+        let page = wrapped("| a | b |\n|---|---|\n| - | - |\n", 80);
+        assert_eq!(page, ["a  b", "────", "-  -"]);
+    }
+
+    #[test]
+    fn table_header_is_drawn_like_other_cells() {
+        let page = wrapped("| `code` | b |\n|---|---|\n| 日本 | c |\n", 80);
+        assert_eq!(page, ["code  b", "───────", "日本  c"]);
+    }
+
+    #[test]
+    fn many_brackets_do_not_take_long() {
+        // Took minutes when every bracket looked through the rest of the text.
+        let text = "[INFO] ` ** [a]( request served from cache\n".repeat(20_000);
+        let started = std::time::Instant::now();
+        Markdown::new(&text).lines(80);
+        assert!(started.elapsed().as_secs() < 5);
     }
 }

@@ -16,23 +16,25 @@ const MAX_SPREAD: usize = 3;
 const MAX_CELL: usize = 30;
 
 /// The panel for a step's result; `None` if only its raw output makes sense.
-/// `kind` is the connector, `printed` whether the step printed anything.
+/// `kind` is the connector, `printed` what has arrived of what the step printed.
 pub fn panel(
     name: &str,
     kind: Option<&str>,
     report: &StepReport,
-    printed: bool,
+    printed: &[&str],
     redact: &Redactor,
 ) -> Option<Panel> {
     let result = &report.result;
     let mut facts = Vec::new();
-    let body = if printed {
-        let only_json = matches!(kind, Some("exec" | "kubernetes"))
-            && (result["json"].is_object() || result["json"].is_array())
-            && result["stderr"]
-                .as_str()
-                .is_none_or(|s| s.trim().is_empty());
-        if !only_json {
+    let stdout = match kind {
+        Some("exec" | "kubernetes") => result["stdout"].as_str().unwrap_or(""),
+        _ => "",
+    };
+    // Lines may arrive after the result, so they do not tell on their own.
+    let body = if !printed.is_empty() || !stdout.trim().is_empty() {
+        let is_json = result["json"].is_object() || result["json"].is_array();
+        // `printed` also has error messages and what earlier attempts printed.
+        if !is_json || !printed.iter().copied().eq(stdout.lines()) {
             return None;
         }
         by_shape(&result["json"], &mut facts, redact)
@@ -197,6 +199,7 @@ fn table(items: &[Value], fields: fn(&Value) -> Fields, redact: &Redactor) -> Op
         columns: names,
         widths,
         all_rows: items.len(),
+        note: None,
         rows,
         state: TableState::default().with_selected(0),
     }))
@@ -208,7 +211,11 @@ fn spread(row: &Value) -> Fields<'_> {
     for (name, value) in row.as_object().into_iter().flatten() {
         match value {
             Value::Object(inner)
-                if (1..=MAX_SPREAD).contains(&inner.len()) && inner.values().all(is_simple) =>
+                if (1..=MAX_SPREAD).contains(&inner.len())
+                    && inner.values().all(is_simple)
+                    && !inner
+                        .keys()
+                        .any(|k| row.get(format!("{name}.{k}")).is_some()) =>
             {
                 fields.extend(inner.iter().map(|(k, v)| (3, format!("{name}.{k}"), v)));
             }
@@ -227,9 +234,13 @@ fn spread(row: &Value) -> Fields<'_> {
 
 fn kubernetes_list(items: &Value, redact: &Redactor) -> Body {
     match items.as_array().filter(|items| !items.is_empty()) {
-        Some(rows) => {
-            table(rows, kubernetes_fields, redact).unwrap_or_else(|| Body::tree(items, redact))
-        }
+        Some(rows) => match table(rows, kubernetes_fields, redact) {
+            Some(Body::Table(table)) => Body::Table(TableBody {
+                note: Some("main fields only"),
+                ..table
+            }),
+            _ => Body::tree(items, redact),
+        },
         None => Body::Message("no rows".into()),
     }
 }

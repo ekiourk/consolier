@@ -77,6 +77,8 @@ struct StepRow {
     result: Vec<String>,
     /// The result drawn by its shape.
     formatted: Option<Panel>,
+    /// `formatted` does not take the latest lines or report into account.
+    stale: bool,
     /// Show the printed lines or JSON although there is a formatted result.
     raw: bool,
 }
@@ -128,6 +130,7 @@ impl RunScreen {
                 report: None,
                 result: Vec::new(),
                 formatted: None,
+                stale: false,
                 raw: false,
             })
             .collect();
@@ -153,6 +156,7 @@ impl RunScreen {
             RunEvent::Output { step, line } => {
                 if let Some(row) = self.steps.get_mut(step) {
                     row.lines.push(self.output.len());
+                    row.stale = true;
                 }
                 self.output.push(line);
             }
@@ -162,6 +166,8 @@ impl RunScreen {
     }
 
     fn finish_step(&mut self, report: StepReport) {
+        let reading = matches!(self.scroll, Some(Scroll::Top | Scroll::At(_)))
+            && self.shown() == Shown::Step(report.index);
         let Some(row) = self.steps.get_mut(report.index) else {
             return;
         };
@@ -173,11 +179,25 @@ impl RunScreen {
             let lines = json.lines().map(|l| self.redact.redact_str(l));
             row.result = lines.collect();
         }
-        let printed = !row.lines.is_empty();
-        row.formatted = result::panel(&row.name, row.kind, &report, printed, &self.redact);
         // Why it failed may only be in what the formatted result leaves out.
-        row.raw = report.verdict.is_bad();
+        // And someone reading further up is not moved to something else.
+        row.raw = report.verdict.is_bad() || reading;
+        row.stale = true;
         row.report = Some(report);
+    }
+
+    /// Lines may still arrive after a step has finished, so what suits its
+    /// result is decided when needed.
+    fn format_results(&mut self) {
+        for row in self.steps.iter_mut().filter(|row| row.stale) {
+            let Some(report) = &row.report else {
+                continue;
+            };
+            row.stale = false;
+            let printed = row.lines.iter().map(|line| self.output[*line].as_str());
+            let printed: Vec<&str> = printed.collect();
+            row.formatted = result::panel(&row.name, row.kind, report, &printed, &self.redact);
+        }
     }
 
     pub fn finished(&self) -> bool {
@@ -313,6 +333,7 @@ impl RunScreen {
     }
 
     pub fn on_key(&mut self, key: KeyEvent) -> Nav {
+        self.format_results();
         let last = self.steps.len().checked_sub(1);
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => {
@@ -361,6 +382,7 @@ impl RunScreen {
     }
 
     pub fn render(&mut self, frame: &mut Frame) {
+        self.format_results();
         let [main, bar] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(frame.area());
         let [left, right] =

@@ -1,13 +1,17 @@
 //! How the run screen shows step results of different shapes.
 
-use consolier_core::Verdict;
+use std::time::Duration;
+
+use consolier_core::{Redactor, RunEvent, StepReport, Verdict};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Color;
 use serde_json::{Value, json};
 
+use super::run::RunScreen;
 use super::run_tests::{Run, assert_shows, ok};
+use super::snapshot_tests::render;
 
 const RAW: KeyCode = KeyCode::Char('r');
 
@@ -300,11 +304,130 @@ fn markdown_output_masks_secrets() {
 #[test]
 fn data_in_a_markdown_panel_keeps_its_lines() {
     let mut run = markdown(json!({"a": 1, "b": 2}));
-    assert_shows(&mut run, &["│  {", "\"a\": 1,", "\"b\": 2"]);
+    assert_shows(&mut run, &["│{", "\"a\": 1,", "\"b\": 2"]);
 }
 
 #[test]
 fn secret_key_in_a_markdown_panel_is_masked() {
     let mut run = markdown(json!({"hunter2": 1}));
     assert_shows(&mut run, &["\"•••\": 1"]);
+}
+
+#[test]
+fn long_data_in_a_markdown_panel_is_wrapped() {
+    let mut run = markdown(json!({"message": format!("{} END", "word ".repeat(30))}));
+    assert_shows(&mut run, &["END\""]);
+}
+
+/// An `exec` step that is still running.
+fn running() -> RunScreen {
+    let step = json!({"id": "s", "exec": {"cmd": ["x"]}});
+    let procedure = json!({"name": "check", "steps": [step]});
+    let procedure = serde_json::from_value(procedure).unwrap();
+    RunScreen::new(&procedure, json!({}), &Redactor::default())
+}
+
+fn printed(line: &str) -> RunEvent {
+    RunEvent::Output {
+        step: 0,
+        line: line.into(),
+    }
+}
+
+fn step_finished(stdout: &str, parsed: Value) -> RunEvent {
+    RunEvent::StepFinished(StepReport {
+        index: 0,
+        id: Some("s".into()),
+        verdict: Verdict::Ok,
+        message: None,
+        duration: Duration::from_millis(2),
+        result: json!({"success": true, "exit_code": 0, "stdout": stdout, "stderr": "",
+            "json": parsed}),
+    })
+}
+
+/// The screen after these events, with the step selected from the start.
+fn after(events: Vec<RunEvent>) -> String {
+    let mut screen = running();
+    let _ = screen.on_key(KeyCode::Right.into());
+    for event in events {
+        screen.on_run_event(event);
+        render(100, 16, |f| screen.render(f));
+    }
+    render(100, 16, |f| screen.render(f))
+}
+
+#[test]
+fn text_that_arrives_after_the_step_finished_is_shown_as_text() {
+    let shown = after(vec![
+        step_finished("one\ntwo\n", Value::Null),
+        printed("one"),
+        printed("two"),
+    ]);
+    assert!(shown.contains("s: output (2 lines)"), "{shown}");
+    assert!(shown.contains("│one "), "{shown}");
+}
+
+#[test]
+fn json_that_arrives_after_the_step_finished_is_formatted() {
+    let shown = after(vec![
+        printed("{"),
+        step_finished("{\n\"a\": 1}\n", json!({"a": 1})),
+        printed("\"a\": 1}"),
+    ]);
+    assert!(shown.contains("│a  "), "{shown}");
+}
+
+#[test]
+fn output_of_an_earlier_attempt_is_not_hidden_by_json() {
+    let shown = after(vec![
+        printed("connection refused"),
+        printed("{\"a\":1}"),
+        step_finished("{\"a\":1}\n", json!({"a": 1})),
+    ]);
+    assert!(shown.contains("connection refused"), "{shown}");
+}
+
+#[test]
+fn finishing_does_not_change_a_step_that_is_being_read() {
+    let lines: Vec<String> = (0..50).map(|n| format!("{n},")).collect();
+    let stdout = format!("[\n{}\n0]\n", lines.join("\n"));
+    let mut screen = running();
+    let _ = screen.on_key(KeyCode::Right.into());
+    for line in stdout.lines() {
+        screen.on_run_event(printed(line));
+    }
+    render(100, 16, |f| screen.render(f));
+    let _ = screen.on_key(KeyCode::Up.into());
+    let before = render(100, 16, |f| screen.render(f));
+    screen.on_run_event(step_finished(&stdout, json!([1])));
+    let after = render(100, 16, |f| screen.render(f));
+    // The last line shown before is still the last one.
+    let last = |shown: &str| {
+        shown
+            .lines()
+            .nth(13)
+            .map(|l| l.chars().skip(40).collect::<String>())
+    };
+    assert_eq!(last(&before), last(&after), "{after}");
+}
+
+#[test]
+fn values_next_to_a_list_say_when_they_are_cut() {
+    let mut run = http(json!({"note": "word ".repeat(80), "z": 1, "data": [{"a": 1}]}));
+    assert_shows(&mut run, &["…"]);
+}
+
+#[test]
+fn kubernetes_table_says_that_it_is_a_selection() {
+    let event = json!({"metadata": {"name": "web-1.1"}, "reason": "BackOff"});
+    let call = json!({"kubernetes": {"op": "list", "kind": "Event"}});
+    let mut run = finished(call, json!({"success": true, "items": [event]}));
+    assert_shows(&mut run, &["main fields only"]);
+}
+
+#[test]
+fn nested_field_does_not_replace_one_with_the_same_name() {
+    let mut run = http(json!([{"a.b": "first", "a": {"b": "second"}}]));
+    assert_shows(&mut run, &["first", "second"]);
 }
