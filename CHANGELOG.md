@@ -1,27 +1,43 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-rc.5 (2026-12-30)
+
+Changes since 1.0.0-rc.4.
+
+### Before you upgrade
 
 - **`?` shows the keys of the current screen in a window**, with the actions of
   a view and what the signs and results of that screen mean. Press it again for
   the manual, which it used to open. `F1` does the same, also in forms and
   filters, where `?` is typed as text.
+- **`R` restarts a unit in the `linux-host` deck.** It was `r`, which refreshes
+  in every other view. Decks you already made from it do not change.
+
+### New
+
+- **Web addresses on the screen are links.** They are underlined, and most
+  terminals open them with ctrl+click, also where an address is cut or wrapped.
+- **`[text](url)` in Markdown is a link** if it is a web address. The address
+  used to be dropped.
+
+### Fixed
+
 - **`?` can be typed in the palette.** It used to open the manual.
 - **`ctrl+c` quits while the log drawer has the keys**, as everywhere else.
 - **`s` reaches every column of a table inside a tab.** It used to stay on the
   first.
 - **Branches of a `tree` in a view have the sign of an open branch**, `▾`, as in
   the result of a run.
-- **Web addresses on the screen are links.** They are underlined, and most
-  terminals open them with ctrl+click, also where an address is cut or wrapped.
-- **`[text](url)` in Markdown is a link** if it is a web address. The address
-  used to be dropped.
 - **Tabs are shown as spaces.** They used to be left out, which joined the words
   around them.
-- **`R` restarts a unit in the `linux-host` deck.** It was `r`, which refreshes
-  in every other view. Decks you already made from it do not change.
 - **The bar at the bottom of a view leaves out `r refresh`**, `/ filter` or
   `s/S sort` if the view uses that key for an action of its own.
+
+### Known problem
+
+The tests sometimes stop without an error on the macOS machines of our CI. We
+have not found the cause. It has not been seen outside CI, but we have no Mac
+to try it on. If consolier hangs on yours, please open an issue.
 
 ## 1.0.0-rc.4 (2026-12-30)
 
