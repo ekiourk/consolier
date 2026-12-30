@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-rc.6 (2026-12-30)
+
+Changes since 1.0.0-rc.5.
 
 ### Before you upgrade
 
@@ -26,6 +28,12 @@
 
 - **The message of a `for_each` step is from the item that gave the verdict.** It
   was from the first item that failed, even if a later one was worse.
+
+### Known problem
+
+The tests sometimes stop without an error on the macOS machines of our CI. We
+have not found the cause. It has not been seen outside CI, but we have no Mac
+to try it on. If consolier hangs on yours, please open an issue.
 
 ## 1.0.0-rc.5 (2026-12-30)
 
