@@ -47,6 +47,7 @@ impl Markdown {
         };
         // Masked before markup is taken out, as object keys are not yet.
         let text = redact.redact_str(&data::as_lines(value).join("\n"));
+        let text = data::printable(&text);
         if !is_data {
             return Markdown::new(&text);
         }
@@ -128,8 +129,7 @@ pub fn parse_page(text: &str) -> Vec<Item> {
     let mut fence: Option<usize> = None;
     // Where the list items around the current line start.
     let mut levels: Vec<usize> = Vec::new();
-    // The terminal does not draw tabs.
-    let text = text.replace('\t', "    ");
+    let text = data::printable(text);
     let mut lines = text.lines().peekable();
     while let Some(raw) = lines.next() {
         if let Some(opened) = fence {
@@ -255,20 +255,25 @@ pub fn wrap_item(item: &Item, width: usize) -> Vec<Wrapped> {
     // The links in some of the characters, which are drawn after a margin.
     let links = |chars: &[(char, Style)], part: Range<usize>, margin: usize| {
         let width = |part: Range<usize>| -> usize {
-            let chars = chars[part].iter();
-            chars
-                .map(|(c, _)| data::width(c.encode_utf8(&mut [0; 4])))
-                .sum()
+            // Together: some characters change how wide the one before is.
+            data::width(&chars[part].iter().map(|(c, _)| c).collect::<String>())
         };
         let mut found = Vec::new();
+        // How far the width is known.
+        let (mut at, mut column) = (part.start, margin);
         let first = item.links.partition_point(|(l, _)| l.end <= part.start);
         let visible = item.links[first..].iter();
         for (link, address) in visible.take_while(|(l, _)| l.start < part.end) {
             let from = link.start.max(part.start);
             let to = link.end.min(part.end);
-            let start = margin + width(part.start..from);
+            let start = column + width(at..from);
             let end = start + width(from..to);
-            found.push((start as u16..end as u16, address.clone()));
+            (at, column) = (to, end);
+            // Farther to the right, nothing is drawn.
+            let (Ok(start), Ok(end)) = (start.try_into(), end.try_into()) else {
+                break;
+            };
+            found.push((start..end, address.clone()));
         }
         found
     };

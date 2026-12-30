@@ -1,5 +1,7 @@
 //! Resolving `from` bindings and shaping JSON for widgets.
 
+use std::borrow::Cow;
+
 use indexmap::IndexMap;
 use ratatui::text::Span;
 use serde_json::Value;
@@ -133,6 +135,16 @@ pub fn ratio(n: f64, max: f64) -> f64 {
         return 0.0;
     }
     ratio.clamp(0.0, 1.0)
+}
+
+/// The text as the terminal can show it. It leaves out what it cannot draw,
+/// such as tabs, which would join the words around them.
+pub fn printable(text: &str) -> Cow<'_, str> {
+    let missing = |c: char| (c.is_control() && c != '\n') || c == '\u{200b}';
+    if !text.contains(missing) {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(text.replace('\t', "    ").replace(missing, " "))
 }
 
 /// How many columns of the terminal a text takes.

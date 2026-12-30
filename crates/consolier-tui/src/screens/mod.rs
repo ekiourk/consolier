@@ -30,6 +30,7 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Clear, Paragraph};
 
 use crate::app::{App, Screen};
+use crate::data;
 use crate::links::Links;
 use crate::theme;
 
@@ -41,7 +42,10 @@ pub fn render(app: &mut App, frame: &mut Frame) {
             s.render(frame);
             links = std::mem::take(&mut s.links);
         }
-        Some(Screen::Form(s)) => s.render(frame),
+        Some(Screen::Form(s)) => {
+            s.render(frame);
+            links = std::mem::take(&mut s.links);
+        }
         Some(Screen::Run(s, _)) => {
             s.render(frame);
             links = std::mem::take(&mut s.links);
@@ -101,7 +105,7 @@ fn render_log_drawer(app: &mut App, frame: &mut Frame) {
                 Span::styled(format!("{} ", l.clock()), theme::token_style("muted")),
                 Span::styled(format!("{:5} ", l.level), level_style),
                 Span::styled(format!("{:8} ", l.target), theme::token_style("accent")),
-                Span::raw(l.message.clone()),
+                Span::raw(data::printable(&l.message)),
             ])
         })
         .collect();
@@ -212,7 +216,7 @@ pub fn centered(area: Rect, width: u16, height: u16) -> Rect {
 /// Bottom key hint bar.
 pub fn hint_bar(frame: &mut Frame, area: Rect, hints: &str) {
     frame.render_widget(
-        Paragraph::new(hints).style(Style::default().fg(theme::muted())),
+        Paragraph::new(data::printable(hints)).style(Style::default().fg(theme::muted())),
         area,
     );
 }

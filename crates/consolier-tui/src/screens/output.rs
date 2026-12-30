@@ -172,14 +172,15 @@ impl Panel {
         let visible = inner.height as usize;
         match &mut self.body {
             Body::Message(text) => {
+                let text = data::printable(text);
                 frame.render_widget(
-                    Paragraph::new(text.as_str())
+                    Paragraph::new(text.as_ref())
                         .style(theme::token_style("warn"))
                         .wrap(Wrap { trim: false })
                         .block(block.title(format!(" {title} "))),
                     area,
                 );
-                links.find(frame.buffer_mut(), inner, text);
+                links.find(frame.buffer_mut(), inner, &text);
             }
             Body::Table(table) => table.render(frame, area, block, title, links),
             Body::Tree(tree) => {
@@ -298,7 +299,8 @@ impl TableBody {
         frame.render_stateful_widget(table, area, &mut self.state);
         let shown = self.rows.iter().skip(self.state.offset());
         if pairs {
-            columns::find_links_in_pairs(links, frame.buffer_mut(), inner, shown);
+            let buffer = frame.buffer_mut();
+            columns::find_links_in_rows(links, buffer, inner, &columns::PAIRS, shown);
         } else {
             columns::find_links(links, frame.buffer_mut(), inner, &widths, shown);
         }
@@ -357,7 +359,8 @@ fn body(spec: &OutputSpec, report: &Report, redact: &Redactor) -> Result<Body, S
     let mut value = resolve(&spec.from, &report.steps)?;
     redact.redact_value(&mut value);
     let masked = |lines: Vec<String>| -> Vec<String> {
-        lines.iter().map(|line| redact.redact_str(line)).collect()
+        let lines = lines.iter().map(|line| redact.redact_str(line));
+        lines.map(|l| data::printable(&l).into_owned()).collect()
     };
     let empty = || format!("{} is empty", spec.from);
     Ok(match spec.widget.as_str() {

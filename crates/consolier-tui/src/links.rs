@@ -37,7 +37,7 @@ struct Address {
     symbols: Vec<String>,
     /// In characters of the text.
     range: Range<usize>,
-    /// `None` if a part is masked or missing.
+    /// `None` if a part is or may be masked or missing.
     link: Option<String>,
 }
 
@@ -73,6 +73,10 @@ impl Links {
                 .filter_map(|a| Some((pieces(a, &shown, &rows, y, &word, area)?, &a.link)))
                 .collect();
             let Some((pieces, link)) = fits.pop() else {
+                // It was drawn differently from how it is.
+                let start = rows[y][word.start].0;
+                let end = rows[y].get(word.end).map_or(area.right(), |(x, _)| *x);
+                self.push(buffer, area.y + y as u16, start..end, None);
                 continue;
             };
             let certain = fits.iter().all(|(_, other)| *other == link);
@@ -154,8 +158,11 @@ impl Link {
             buffer[(x, self.y)].modifier |= Modifier::UNDERLINED;
         }
         // The first cell draws the whole link, so that it is never drawn in
-        // part. That it is wider makes the other cells be left out, and be
-        // drawn again once the link is gone.
+        // part, and the other cells are left out. That all of them have a
+        // width makes them be drawn again once the link is gone.
+        for x in self.start + 1..self.end {
+            buffer[(x, self.y)].set_diff_option(CellDiffOption::ForcedWidth(NonZeroU16::MIN));
+        }
         let text = &self.text;
         let first = &mut buffer[(self.start, self.y)];
         first.set_symbol(&format!(
@@ -183,6 +190,8 @@ fn addresses(line: &str) -> Vec<Address> {
     if !line.contains("://") {
         return Vec::new();
     }
+    // Its characters keep their positions.
+    let line = line.replace(char::is_control, " ");
     let span = Span::raw(line);
     let symbols: Vec<&str> = span
         .styled_graphemes(Style::default())
@@ -195,7 +204,7 @@ fn addresses(line: &str) -> Vec<Address> {
     for word in words_with_address(&symbols) {
         start += chars(&symbols[counted..word.start]);
         counted = word.start;
-        let hidden = symbols.get(word.end).is_some_and(|s| may_hide_the_rest(s));
+        let hidden = may_go_on(&symbols[word.end..]);
         let shown = &symbols[word];
         let length = match hidden {
             true => shown.len(),
@@ -296,8 +305,8 @@ fn visible_links(buffer: &Buffer, row: Rect) -> Vec<Link> {
     let symbols: Vec<&str> = cells.iter().map(|(_, s)| *s).collect();
     let mut links = Vec::new();
     for word in words_with_address(&symbols) {
-        let after = symbols.get(word.end);
-        if after.is_none_or(|s| may_hide_the_rest(s)) {
+        let after = &symbols[word.end..];
+        if after.is_empty() || may_go_on(after) {
             continue;
         }
         let length = length_without_punctuation(&symbols[word.clone()]);
@@ -335,10 +344,32 @@ fn in_address(symbol: &str) -> bool {
     })
 }
 
-/// After an address, these mean that more of it may be missing: the edge of a
-/// panel, the mark of a cut text, and a masked secret.
-fn may_hide_the_rest(symbol: &str) -> bool {
-    symbol.starts_with(|c| matches!(c, '…' | '•' | '\u{2500}'..='\u{259f}'))
+/// Can there be more of an address than what was found, before this text? A
+/// part of it may be hidden, or have characters that should be encoded.
+fn may_go_on(after: &[&str]) -> bool {
+    let Some(first) = after.first().and_then(|s| s.chars().next()) else {
+        return false;
+    };
+    let next = after.get(1);
+    let word_follows = || {
+        let punctuation = |s: &str| matches!(s, "." | "," | ";" | ":" | "!" | "?" | ")" | "]");
+        next.is_some_and(|s| in_address(s) && !punctuation(s))
+    };
+    match first {
+        // The mark of a cut text, a masked secret, and the edge of a panel.
+        '…' | '•' | '\u{2500}'..='\u{259f}' => true,
+        // A placeholder, and `&` as some programs write it in JSON.
+        '{' => true,
+        '\\' => next == Some(&"u"),
+        // Closing quotes and dashes, if they are not inside of a word.
+        '\'' | '`' | '|' | '^' | '}' => word_follows(),
+        '‘' | '’' | '“' | '”' | '«' | '»' | '‹' | '›' | '–' | '—' => {
+            word_follows()
+        }
+        // Chinese and Japanese punctuation has no space after it.
+        '\u{3000}'..='\u{303f}' | '\u{ff00}'..='\u{ff20}' => false,
+        c => !c.is_ascii() && !c.is_whitespace(),
+    }
 }
 
 /// The position of an address in a word such as `(https://example.com)`.
@@ -480,6 +511,37 @@ mod tests {
     }
 
     #[test]
+    fn address_that_may_go_on_after_an_unusual_character_is_not_linked() {
+        for line in [
+            r#"{"url":"https://a.example/x?a=1\u0026b=2"}"#,
+            "https://a.example/Hodgkin–Huxley_model",
+            "https://a.example/Schrödinger's_cat",
+            "https://a.example/Schrödinger’s_cat",
+            "https://a.example/{id}/x",
+            "https://a.example/🎉",
+            "https://a.example/a|b",
+        ] {
+            assert_eq!(linked(line), [""; 0], "{line}");
+        }
+    }
+
+    #[test]
+    fn quote_or_dash_after_an_address_ends_it() {
+        for line in [
+            "“https://a.example/x”, he said",
+            "‘https://a.example/x’",
+            "`https://a.example/x`.",
+            "{'at':'https://a.example/x'}",
+            r#"<a href="https://a.example/x">here</a>"#,
+            r#""see https://a.example/x\nnext""#,
+            "https://a.example/x – the page",
+            "https://a.example/x。次",
+        ] {
+            assert_eq!(linked(line), ["https://a.example/x"], "{line}");
+        }
+    }
+
+    #[test]
     fn address_with_a_masked_secret_is_not_linked() {
         assert_eq!(linked("https://me:•••@a.example/x"), [""; 0]);
         assert_eq!(linked("https://a.example/x?token=•••&y=1"), [""; 0]);
@@ -528,6 +590,22 @@ mod tests {
     fn link_that_stays_is_not_drawn_again() {
         let same = || screen(&["https://a.example/x   "]);
         assert_eq!(same().diff(&same()), []);
+    }
+
+    #[test]
+    fn underlined_text_in_place_of_a_link_is_drawn_again() {
+        let page = |linked: Range<u16>| {
+            let mut buffer = Buffer::with_lines(["one two  "]);
+            let area = buffer.area;
+            buffer.set_style(Rect::new(0, 0, 7, 1), Modifier::UNDERLINED);
+            let mut links = Links::default();
+            links.add(&buffer, area, &linked, "https://a.example");
+            links.mark(&mut buffer);
+            buffer
+        };
+        let (before, after) = (page(0..7), page(0..3));
+        let drawn: Vec<u16> = before.diff(&after).iter().map(|c| c.0).collect();
+        assert_eq!(drawn, [0, 3, 4, 5, 6]);
     }
 
     #[test]
