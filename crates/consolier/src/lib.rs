@@ -1,6 +1,8 @@
 //! Library surface of the `consolier` binary, kept thin so integration tests
 //! (and later the TUI) can drive the same code paths as the CLI.
 
+pub mod templates;
+
 use std::path::Path;
 
 use anyhow::Context;
@@ -24,7 +26,11 @@ impl ValidateOutcome {
 pub fn validate_deck(dir: &Path, profile: Option<&str>) -> anyhow::Result<ValidateOutcome> {
     let deck = consolier_spec::load_deck(dir)
         .with_context(|| format!("loading deck from {}", dir.display()))?;
+    Ok(check_deck(deck, profile))
+}
 
+/// Every check on a deck that is already loaded.
+pub fn check_deck(deck: Deck, profile: Option<&str>) -> ValidateOutcome {
     let mut diagnostics = consolier_spec::validate(&deck);
     diagnostics.extend(consolier_expr::check_deck(&deck));
 
@@ -36,7 +42,7 @@ pub fn validate_deck(dir: &Path, profile: Option<&str>) -> anyhow::Result<Valida
         });
     }
 
-    Ok(ValidateOutcome { deck, diagnostics })
+    ValidateOutcome { deck, diagnostics }
 }
 
 /// Write (or print) the spec JSON Schemas. Returns the file names written.

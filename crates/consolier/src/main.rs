@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -24,6 +25,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Open a tour with made-up data. Changes nothing and needs no network.
+    Demo,
     /// Check a deck: spec schema, references, jq and template expressions.
     Validate {
         #[arg(long, default_value = ".", env = "CONSOLIER_DECK")]
@@ -94,7 +97,8 @@ enum DeckCmd {
     New {
         /// Directory to create (its basename becomes the deck name).
         name: PathBuf,
-        /// `starter` (minimal) or `linux-host` (the full dogfood deck).
+        /// `starter` (minimal), `demo` (the tour that `consolier demo` opens)
+        /// or `linux-host` (the full dogfood deck).
         #[arg(long, default_value = "starter")]
         template: String,
     },
@@ -185,16 +189,27 @@ fn main() -> ExitCode {
 
 fn run() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
-    let Some(cmd) = cli.cmd else {
-        // TUI: logs go to the in-app drawer (F12) and the log file — never
-        // to the terminal, which the TUI owns.
-        let buffer = std::sync::Arc::new(consolier_core::obs::LogBuffer::default());
-        init_logging(Some(buffer.clone()), false);
-        return tokio_main(cmd_tui(cli.deck, cli.profile, buffer));
+    let cmd = match cli.cmd {
+        Some(Cmd::Demo) | None => {
+            let demo = cli.cmd.is_some();
+            if demo && !std::io::stdout().is_terminal() {
+                anyhow::bail!("the demo needs a terminal to draw in");
+            }
+            // TUI: logs go to the in-app drawer (F12) and the log file — never
+            // to the terminal, which the TUI owns.
+            let buffer = std::sync::Arc::new(consolier_core::obs::LogBuffer::default());
+            init_logging(Some(buffer.clone()), false);
+            return match demo {
+                true => tokio_main(cmd_demo(buffer)),
+                false => tokio_main(cmd_tui(cli.deck, cli.profile, buffer)),
+            };
+        }
+        Some(cmd) => cmd,
     };
     // Headless: stderr like any CLI, plus the log file.
     init_logging(None, true);
     match cmd {
+        Cmd::Demo => unreachable!("handled above"),
         Cmd::Validate { deck, profile } => cmd_validate(&deck, profile.as_deref()),
         Cmd::Schema { out } => {
             for name in consolier::write_schemas(out.as_deref())? {
@@ -269,7 +284,11 @@ profiles:
             .iter()
             .map(|(n, c)| (*n, c.to_string()))
             .collect(),
-        other => anyhow::bail!("unknown template {other:?} (starter, linux-host)"),
+        "demo" => consolier::templates::DEMO
+            .iter()
+            .map(|(n, c)| (*n, c.to_string()))
+            .collect(),
+        other => anyhow::bail!("unknown template {other:?} (starter, demo, linux-host)"),
     };
     std::fs::create_dir_all(dir)?;
     for (name, content) in files {
@@ -483,15 +502,20 @@ fn cmd_validate(deck: &Path, profile: Option<&str>) -> anyhow::Result<ExitCode> 
 }
 
 /// Validate first — never run a broken deck.
-fn load_checked(
-    deck_dir: &Path,
-    profile: Option<&str>,
-) -> anyhow::Result<(
+/// A deck that can run, its profile, and what masks its secrets.
+type Prepared = (
     consolier_spec::Deck,
     serde_json::Value,
     consolier_core::Redactor,
-)> {
-    let outcome = consolier::validate_deck(deck_dir, profile)?;
+);
+
+fn load_checked(deck_dir: &Path, profile: Option<&str>) -> anyhow::Result<Prepared> {
+    prepare(consolier::validate_deck(deck_dir, profile)?, profile)
+}
+
+/// Turn a checked deck into one that can run: no errors, and its profile and
+/// connections filled in.
+fn prepare(outcome: consolier::ValidateOutcome, profile: Option<&str>) -> anyhow::Result<Prepared> {
     let errors: Vec<String> = outcome.errors().map(ToString::to_string).collect();
     if !errors.is_empty() {
         anyhow::bail!("deck has errors:\n{}", errors.join("\n"));
@@ -708,7 +732,20 @@ async fn cmd_tui(
     profile: Option<String>,
     logs: std::sync::Arc<consolier_core::obs::LogBuffer>,
 ) -> anyhow::Result<ExitCode> {
-    let (deck, profile, redact) = load_checked(&deck_dir, profile.as_deref())?;
+    open_tui(load_checked(&deck_dir, profile.as_deref())?, logs).await
+}
+
+async fn cmd_demo(
+    logs: std::sync::Arc<consolier_core::obs::LogBuffer>,
+) -> anyhow::Result<ExitCode> {
+    let deck = consolier_spec::deck_from_files("demo", consolier::templates::DEMO)?;
+    open_tui(prepare(consolier::check_deck(deck, None), None)?, logs).await
+}
+
+async fn open_tui(
+    (deck, profile, redact): Prepared,
+    logs: std::sync::Arc<consolier_core::obs::LogBuffer>,
+) -> anyhow::Result<ExitCode> {
     let registry = full_registry(redact.clone());
     consolier_tui::run_tui(deck, profile, registry, redact, logs).await?;
     Ok(ExitCode::SUCCESS)

@@ -104,6 +104,29 @@ pub fn load_deck(dir: &Path) -> Result<Deck, LoadError> {
     })
 }
 
+/// A deck from files that are part of the program: `(name, content)`. All but
+/// `deck.yaml` are sections.
+pub fn deck_from_files(name: &str, files: &[(&str, &str)]) -> Result<Deck, LoadError> {
+    let root = PathBuf::from(name);
+    let (deck_file, mut sections): (Vec<_>, Vec<_>) =
+        files.iter().partition(|(file, _)| *file == "deck.yaml");
+    let Some((file, text)) = deck_file.first() else {
+        return Err(LoadError::NotADeck(root));
+    };
+    let meta: DeckFile = parse_yaml(text, &root.join(file))?;
+    sections.sort();
+    let sections = sections.into_iter().map(|(file, text)| {
+        let file = root.join(file);
+        let section: Section = parse_yaml(text, &file)?;
+        Ok(LoadedSection { file, section })
+    });
+    Ok(Deck {
+        sections: sections.collect::<Result<_, _>>()?,
+        root,
+        meta,
+    })
+}
+
 /// Resolve a profile: `defaults` deep-merged with the selected one.
 pub fn resolve_profile(deck: &Deck, name: Option<&str>) -> Result<Value, String> {
     let mut out = deck

@@ -23,6 +23,8 @@ jobs:
           scripts/test-install.sh
       - name: linux-host deck conformance
         run: cargo run -p consolier -- validate --deck decks/linux-host
+      - name: demo deck is valid
+        run: cargo run -p consolier -- validate --deck decks/demo
       - name: schema is current
         run: |
           cargo run -p consolier -- schema --out schema

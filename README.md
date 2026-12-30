@@ -10,6 +10,7 @@ Status: release candidate — spec, engine, TUI, six connectors
 JUnit export, and a plugin system (any language) with a signed registry.
 
 ```sh
+consolier demo                 # a tour with made-up data
 consolier deck new mydeck      # scaffold a deck
 consolier --deck mydeck        # the TUI
 consolier run --section Welcome --deck mydeck --junit report.xml   # headless
@@ -27,5 +28,6 @@ rendered three ways: as [a web book](https://ekiourk.github.io/consolier/),
 inside the app (press `?`), and as the generated man page. Start with
 [Quickstart](docs/QUICKSTART.md) and [Philosophy](docs/PHILOSOPHY.md).
 [CHANGELOG.md](CHANGELOG.md) lists what changed and what to do when upgrading.
-The shipped [`decks/linux-host`](decks/linux-host) deck operates a plain Linux
+The [`decks/demo`](decks/demo) deck shows every widget, input type and outcome;
+`consolier demo` opens it. The shipped [`decks/linux-host`](decks/linux-host) deck operates a plain Linux
 machine and doubles as the spec's conformance suite.

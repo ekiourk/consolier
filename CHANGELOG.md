@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`consolier demo` opens a tour with made-up data**: every widget, input type
+  and outcome. It changes nothing and needs no network. `consolier deck new
+  NAME --template demo` makes a copy to edit.
 - **The run screen shows a procedure's declared `output`** as tables, logs and
   other panels when the run finishes. It used to be ignored, so `http`, `net`
   and other steps that print nothing left the pane empty.

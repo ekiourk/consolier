@@ -1,0 +1,5 @@
+name: demo
+doc: |
+  A tour of consolier with made-up data from "Acme shop". Every step only
+  prints text: nothing on this computer is changed, and no network is needed.
+spec_version: 0
