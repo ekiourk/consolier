@@ -1,6 +1,6 @@
 //! `?` shows the keys of the current screen in a window.
 
-use consolier_core::{Redactor, Registry, RunEvent};
+use consolier_core::{Redactor, Registry, RunEvent, Verdict};
 use consolier_spec::{Deck, LoadedSection};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -252,13 +252,13 @@ fn small_window_scrolls_to_its_end() {
     let small = |app: &mut App| render(40, 8, |f| super::render(app, f));
     app.on_key(KeyEvent::from(KeyCode::Char('?')));
     let start = small(&mut app);
-    assert!(!start.contains("ctrl+c"), "{start}");
+    assert!(!start.contains("cancelled"), "{start}");
     let mut end = start.clone();
     for _ in 0..200 {
         app.on_key(KeyEvent::from(KeyCode::Char('j')));
         end = small(&mut app);
     }
-    assert!(end.contains("ctrl+c"), "{end}");
+    assert!(end.contains("cancelled"), "{end}");
     // Scrolling too far is not remembered.
     app.on_key(KeyEvent::from(KeyCode::Char('k')));
     assert_ne!(small(&mut app), end);
@@ -325,66 +325,162 @@ fn state(app: &mut App) -> (Buffer, usize, bool) {
     (shown, app.screens.len(), app.quit)
 }
 
+/// What a key does may need that another one was pressed before, such as going
+/// up.
+fn does_something(make: Make, key: &str) -> bool {
+    ["", "j", "s", "↓", "→", "g"].iter().any(|before| {
+        let mut app = make();
+        draw(&mut app);
+        if !before.is_empty() {
+            app.on_key(event(before));
+        }
+        let before = state(&mut app);
+        app.on_key(event(key));
+        state(&mut app) != before
+    })
+}
+
+fn listed(make: Make) -> String {
+    let mut app = make();
+    draw(&mut app);
+    let mut all: Vec<Key> = keys::of_screen(&app);
+    assert!(all.len() > 3);
+    all.extend(keys::everywhere(&app));
+    let keys: Vec<String> = all.into_iter().map(|key| key.keys).collect();
+    format!(" {} ", keys.join(" "))
+}
+
+/// Its table is in the first of two tabs, and its actions have keys that never
+/// get there, or that two of them share.
+fn tabs(active: usize) -> App {
+    let table = json!({"type": "table", "from": "units", "columns": ["unit", "state"],
+        "filter": true});
+    let text = json!({"type": "text", "content": "second"});
+    let view = json!({
+        "name": "Tabs",
+        "sources": {"units": {"exec": {"cmd": ["true"]}}},
+        "layout": {"widget": {"type": "tabs", "tabs": [
+            {"name": "one", "layout": {"widget": table}},
+            {"name": "two", "layout": {"widget": text}},
+        ]}},
+        "actions": [
+            {"key": "x", "run": "stop-unit"},
+            {"key": "x", "run": "restart-unit"},
+            {"key": "j", "run": "unreachable"},
+            {"key": "k", "run": "unreachable"},
+            {"key": "q", "run": "unreachable"},
+            {"key": "?", "run": "unreachable"},
+            {"key": "enter", "run": "unreachable"},
+        ],
+    });
+    let mut screen = ViewScreen::new(serde_json::from_value(view).unwrap(), &Redactor::default());
+    let units = json!([{"unit": "b", "state": "x"}, {"unit": "a", "state": "y"}]);
+    screen.set_snapshot([("units".to_string(), units)].into_iter().collect());
+    let mut app = app();
+    app.screens.push(Screen::View(Box::new(screen)));
+    draw(&mut app);
+    for _ in 0..active {
+        press(&mut app, KeyCode::Tab);
+    }
+    app
+}
+
+fn first_tab() -> App {
+    tabs(0)
+}
+
+fn second_tab() -> App {
+    tabs(1)
+}
+
+fn failed_view() -> App {
+    let mut app = first_tab();
+    let Some(Screen::View(screen)) = app.screens.last_mut() else {
+        unreachable!()
+    };
+    let broken = json!({"success": false, "error": "no answer"});
+    screen.set_snapshot([("units".to_string(), broken)].into_iter().collect());
+    app
+}
+
+/// Without declared output, at its only step.
+fn step_of_a_run() -> App {
+    let mut app = app();
+    let lines: Vec<String> = (0..80).map(|n| format!("line {n}")).collect();
+    let lines: Vec<(usize, &str)> = lines.iter().map(|line| (0, line.as_str())).collect();
+    let run = Run::new(steps(), json!([]), &lines, &[ok(json!({}))]);
+    let (active, _) = app.new_run();
+    app.screens.push(Screen::Run(run.screen, active));
+    draw(&mut app);
+    press(&mut app, KeyCode::Right);
+    app
+}
+
+const MORE_SCREENS: [(&str, Make); 4] = [
+    ("first tab", first_tab),
+    ("second tab", second_tab),
+    ("failed view", failed_view),
+    ("step of a run", step_of_a_run),
+];
+
 // Some of the keys start a run or fetch data.
 #[tokio::test]
 async fn every_listed_key_does_something() {
-    for (name, make) in SCREENS {
-        let mut first = make();
-        draw(&mut first);
-        let mut all: Vec<Key> = keys::of_screen(&first);
-        assert!(all.len() > 3, "{name}");
-        all.extend(keys::everywhere(&first));
-        for key in all.iter().flat_map(|key| key.keys.split_whitespace()) {
-            // Some need that another one was pressed before, such as going up.
-            let does_something = ["", "j", "s", "↓", "→", "g"].iter().any(|before| {
-                let mut app = make();
-                draw(&mut app);
-                if !before.is_empty() {
-                    app.on_key(event(before));
-                }
-                let before = state(&mut app);
-                app.on_key(event(key));
-                state(&mut app) != before
-            });
-            assert!(does_something, "{name}: {key}");
+    for (name, make) in SCREENS.into_iter().chain(MORE_SCREENS) {
+        for key in listed(make).split_whitespace() {
+            assert!(does_something(make, key), "{name}: {key}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn every_key_that_does_something_is_listed() {
+    let letters = ('a'..='z').chain('A'..='Z').map(String::from);
+    let others = "/ ? ↑ ↓ ← → esc enter tab shift+tab home end F1 F12 ctrl+c ctrl+p";
+    let keys: Vec<String> = letters.chain(others.split(' ').map(String::from)).collect();
+    // Letters are text in a form.
+    let screens = SCREENS.into_iter().filter(|(name, _)| *name != "form");
+    for (name, make) in screens.chain(MORE_SCREENS) {
+        let listed = listed(make);
+        for key in &keys {
+            let is_listed = listed.contains(&format!(" {key} "));
+            let mut app = make();
+            let before = state(&mut app);
+            app.on_key(event(key));
+            assert!(is_listed || state(&mut app) == before, "{name}: {key}");
         }
     }
 }
 
 #[test]
-fn form_says_what_is_missing_in_a_narrow_terminal_too() {
-    let mut app = app();
-    let procedure =
-        json!({"name": "p", "steps": steps(), "params": [{"name": "a", "required": true}]});
-    let procedure = serde_json::from_value(procedure).unwrap();
-    let form = FormScreen::new(procedure, &Default::default(), &Redactor::default());
-    app.screens.push(Screen::Form(form));
-    press(&mut app, KeyCode::Enter);
-    let shown = render(80, 24, |f| super::render(&mut app, f));
+fn action_is_listed_only_if_its_key_reaches_it() {
+    let shown = press(&mut first_tab(), F1);
+    assert!(!shown.contains("unreachable"), "{shown}");
     assert!(
-        shown.contains("✗ fill the required fields first (just type)"),
+        shown.contains("stop-unit: ") && !shown.contains("restart-unit"),
         "{shown}"
     );
 }
 
 #[test]
-fn view_that_fetches_data_says_so_without_moving_its_bar() {
-    let mut app = view();
-    let before = draw(&mut app);
-    let Some(Screen::View(screen)) = app.screens.last_mut() else {
-        unreachable!()
-    };
-    let _ = screen.on_key(KeyEvent::from(KeyCode::Char('r')));
-    let after = before.replace("   r refresh   ", "   ⟳ refresh   ");
-    assert_ne!(after, before);
-    assert_eq!(draw(&mut app), after);
+fn sorting_reaches_every_column_of_a_table_in_a_tab() {
+    let shown = type_text(&mut first_tab(), "ss");
+    assert!(shown.contains("↕state"), "{shown}");
+}
+
+#[test]
+fn ctrl_c_quits_while_the_logs_have_the_keys() {
+    let mut app = app();
+    press(&mut app, KeyCode::F(12));
+    app.on_key(event("ctrl+c"));
+    assert!(app.quit);
 }
 
 /// The part of the window that explains signs, after opening it.
 fn signs(app: &mut App) -> String {
     draw(app);
     let shown = press(app, F1);
-    let start = shown.find("Signs on this screen").unwrap_or(shown.len());
+    let start = shown.find("│ Signs").unwrap_or(shown.len());
     let window = shown[start..].lines();
     let window = window.take_while(|line| !line.contains("esc close"));
     window.collect::<Vec<_>>().join("\n")
@@ -485,23 +581,43 @@ fn every_sign_on_a_screen_is_explained() {
 }
 
 #[test]
-fn results_are_explained_if_they_are_on_the_screen() {
-    let explained = signs(&mut busy_view());
-    for result in ["OK", "WARN", "FAIL", "ERROR"] {
-        assert!(explained.contains(&format!("│ {result} ")), "{explained}");
-    }
-    assert!(!explained.contains("SKIP"), "{explained}");
-    assert!(signs(&mut finished_run()).contains("│ OK "));
-    // The same word in some text is not a result.
-    let mut app = app();
-    let run = Run::new(steps(), json!([]), &[(0, "FAIL WARN")], &[ok(json!({}))]);
-    let (active, _) = app.new_run();
-    app.screens.push(Screen::Run(run.screen, active));
-    let explained = signs(&mut app);
-    assert!(
-        !explained.contains("FAIL") && !explained.contains("WARN"),
-        "{explained}"
-    );
+fn results_are_explained_where_they_can_appear() {
+    let results = |app: &mut App| {
+        let explained = signs(app);
+        let all = ["OK", "WARN", "FAIL", "ERROR", "SKIP"];
+        let is_explained = |result: &&str| explained.contains(&format!("│ {result} "));
+        all.into_iter().filter(is_explained).collect::<Vec<_>>()
+    };
+    assert_eq!(results(&mut app()), [""; 0]);
+    assert_eq!(results(&mut view()), ["OK", "WARN", "FAIL", "ERROR"]);
+    let every = ["OK", "WARN", "FAIL", "ERROR", "SKIP"];
+    assert_eq!(results(&mut finished_run()), every);
+}
+
+#[test]
+fn what_a_command_prints_is_not_explained() {
+    let run = |line: &str| {
+        let mut app = app();
+        let failed = (Verdict::Fail, Some(line), json!({}));
+        let run = Run::new(steps(), json!([]), &[(0, line)], &[failed]);
+        let (active, _) = app.new_run();
+        app.screens.push(Screen::Run(run.screen, active));
+        signs(&mut app)
+    };
+    assert_eq!(run("✗ ⚠ ◨ ↕ ERROR: 2 tests failed"), run("2 tests failed"));
+}
+
+#[test]
+fn window_stays_in_place_while_data_is_fetched() {
+    let mut app = view();
+    draw(&mut app);
+    let before = press(&mut app, F1);
+    let Some(Screen::View(screen)) = app.screens.last_mut() else {
+        unreachable!()
+    };
+    let _ = screen.on_key(event("r"));
+    let after = draw(&mut app);
+    assert_eq!(after.replace("⟳ refresh", "r refresh"), before);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 `consolier --deck DIR` opens the deck's home screen. The hint bar at the
 bottom of each screen lists the keys that work there. `?` explains them all in
-a window, with the signs that are on the screen (see [Keys and
+a window, with the signs that screen can show (see [Keys and
 signs](#keys-and-signs)). To try it all without a deck of your own, run
 `consolier demo`.
 
@@ -49,7 +49,7 @@ aborts on failure and skips destructive procedures; `e` exports the report.
 | `q` | quit (home) / back elsewhere |
 | `ctrl+c` | quit from anywhere, cancelling any run |
 
-Views add: `jk` to move, enter or an action key on the selected row, `/` to
+Views add: `jk` to move, an action key on the selected row, `/` to
 filter, `s`/`S` to sort by column and direction, `r` to refresh.
 
 Runs add: `←→` (or `h`/`l`) to select a step, `r` for its formatted or raw
@@ -60,7 +60,7 @@ result, enter to fold a branch of a tree, `o` for the declared output or everyth
 
 `?` opens a window over the current screen. It lists every key that works there,
 with the actions of a view and what they do, and explains the signs and results
-on that screen:
+that such a screen can show:
 
 | sign | meaning |
 |------|---------|

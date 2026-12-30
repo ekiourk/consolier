@@ -86,6 +86,7 @@ impl SpecScreen {
     pub fn keys(&self) -> Vec<Key> {
         vec![
             Key::new("↑ ↓ j k", "jk scroll", "Scroll"),
+            Key::new("pgup pgdn", "", "Scroll 20 lines"),
             Key::new("home g", "g/G top/bottom", "Go to the top"),
             Key::new("end G", "", "Go to the end"),
             Key::new("esc q", "esc back", "Go back"),

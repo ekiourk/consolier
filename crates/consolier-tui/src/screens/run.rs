@@ -354,6 +354,8 @@ impl RunScreen {
                 Shown::Output => Key::new("o", "o raw output", "Show everything that was printed"),
                 _ => Key::new("o", "o output", "Show the output of the procedure"),
             });
+        } else if matches!(shown, Shown::Step(_)) {
+            keys.push(Key::new("o", "o all output", "Show what all steps printed"));
         }
         let mut is_tree = shown == Shown::Output && self.panels.is_tree();
         if let Shown::Step(i) = shown

@@ -109,7 +109,7 @@ impl HomeScreen {
                 "a run-all section",
                 "Run every procedure of this section, except those that ask first",
             ),
-            Key::new("/", "/ palette", "Jump to any view or procedure"),
+            Key::new("/ p", "/ palette", "Jump to any view or procedure"),
             Key::new("esc q", "q quit", "Quit"),
         ]
     }

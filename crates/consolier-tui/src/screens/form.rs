@@ -156,13 +156,16 @@ impl FormScreen {
             Key::new(
                 "",
                 "type into the highlighted field",
-                "Type to fill in the highlighted field",
+                "Type to fill in the highlighted field, backspace to delete",
             ),
             Key::new("↑ ↓ tab shift+tab", "↑↓ switch", "Go to another field"),
         ];
-        let field = self.fields.get(self.selected());
-        if field.is_some_and(|f| f.kind() == ParamType::Bool || !f.effective_choices().is_empty()) {
-            keys.push(Key::new("← →", "", "Go through the choices of this field"));
+        if let Some(field) = self.fields.get(self.selected()) {
+            if field.kind() == ParamType::Bool {
+                keys.push(Key::new("← → space", "", "Switch between true and false"));
+            } else if !field.effective_choices().is_empty() {
+                keys.push(Key::new("← →", "", "Go through the choices of this field"));
+            }
         }
         keys.push(Key::new("enter", "enter run", "Run the procedure"));
         keys.push(Key::new("esc", "esc back", "Go back without running it"));

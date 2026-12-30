@@ -458,12 +458,14 @@ impl App {
         if key.kind != KeyEventKind::Press {
             return;
         }
-        let quit = key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c');
+        if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            self.quit = true;
+            return;
+        }
         // The window with the keys takes all of them, so that trying one out
         // does not run anything.
-        if let Some(scroll) = self.keys_window
-            && !quit
-        {
+        if let Some(scroll) = self.keys_window {
+            self.konami = Default::default();
             self.keys_window = match key.code {
                 KeyCode::Esc | KeyCode::Char('q') => None,
                 KeyCode::Char('?') | KeyCode::F(1) => {
@@ -544,11 +546,6 @@ impl App {
         if self.konami.feed(key.code) && !matches!(self.screens.last(), Some(Screen::Spec(_))) {
             tracing::info!(target: "ui", "🥚 the spec viewer has been found");
             self.screens.push(Screen::Spec(SpecScreen::new(&self.deck)));
-            return;
-        }
-        // Global: ctrl-c quits, confirm modal eats keys first.
-        if quit {
-            self.quit = true;
             return;
         }
         // Palette eats keys while open.
