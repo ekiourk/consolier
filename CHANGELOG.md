@@ -6,7 +6,8 @@
   and outcome. It changes nothing and needs no network. `consolier deck new
   NAME --template demo` makes a copy to edit.
 - **Kubernetes errors say what went wrong**, such as `Connection refused`. They
-  used to stop at `client error (Connect)`.
+  used to stop at `client error (Connect)`. A refusal by the server, such as
+  `pods "web" not found`, is no longer shown twice.
 - **Linux builds of every pull request and of `master`** can be downloaded from
   their CI run, to try a change before it is released. They are not signed, and
   `--version` shows the commit.

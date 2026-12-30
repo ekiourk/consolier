@@ -259,3 +259,10 @@ async fn unreachable_cluster_is_a_clear_failure() {
     let error = result["error"].as_str().unwrap();
     assert!(error.contains("refused"), "{error}");
 }
+
+#[tokio::test]
+async fn refusal_by_the_server_is_shown_in_its_own_words() {
+    let body = br#"{"kind":"Status","status":"Failure","message":"pods \"web\" not found","reason":"NotFound","code":404}"#;
+    let result = logs("refusal", "404 Not Found", body.len(), body).await;
+    assert_eq!(result["error"], r#"pods "web" not found"#);
+}

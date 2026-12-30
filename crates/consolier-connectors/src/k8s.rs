@@ -78,7 +78,11 @@ async fn client_for(call: &KubernetesCall, ctx: &CallCtx) -> Result<(Client, Str
 
 /// The error with its causes. On its own, kube's "client error (Connect)" does
 /// not say that the connection was refused.
-fn why(error: &dyn std::error::Error) -> String {
+fn why(error: &(dyn std::error::Error + 'static)) -> String {
+    // The server's own words; the rest of this error repeats them.
+    if let Some(kube::Error::Api(refusal)) = error.downcast_ref() {
+        return refusal.message.clone();
+    }
     let mut text = error.to_string();
     let mut cause = error.source();
     while let Some(error) = cause {
