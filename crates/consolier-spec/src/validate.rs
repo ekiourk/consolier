@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::load::Deck;
-use crate::model::{LayoutNode, ParamType, Procedure, Step, View, Widget};
+use crate::model::{Action, LayoutNode, ParamType, Procedure, Step, View, Widget};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -143,7 +143,14 @@ fn validate_view(
     let source_names: HashSet<&str> = view.sources.keys().map(String::as_str).collect();
     validate_layout(&view.layout, &source_names, ctx, diags);
 
-    for a in &view.actions {
+    for (i, a) in view.actions.iter().enumerate() {
+        // A warning, as the rest of the deck works.
+        if let Some(why) = unreachable_action(&view.actions, i) {
+            diags.push(Diagnostic::warning(
+                format!("{ctx}: action {}", a.key),
+                format!("never runs: {why}"),
+            ));
+        }
         if !proc_names.contains(&a.run) {
             diags.push(Diagnostic::error(
                 format!("{ctx}: action {}", a.key),
@@ -151,6 +158,27 @@ fn validate_view(
             ));
         }
     }
+}
+
+/// Why the key of the action at `index` never runs it, if it does not.
+pub fn unreachable_action(actions: &[Action], index: usize) -> Option<String> {
+    let key = &actions.get(index)?.key;
+    let does = match key.as_str() {
+        "j" => "moves down",
+        "k" => "moves up",
+        "q" => "goes back",
+        "?" => "shows the keys",
+        _ if key.chars().count() != 1 => {
+            return Some(format!("the key has to be one character, not {key:?}"));
+        }
+        _ if actions[..index].iter().any(|a| a.key == *key) => {
+            return Some(format!(
+                "an earlier action of this view has the key {key:?}"
+            ));
+        }
+        _ => return None,
+    };
+    Some(format!("{key:?} always {does}"))
 }
 
 fn validate_layout(
@@ -427,6 +455,67 @@ mod tests {
             "steps": [{"id": "s", "exec": {"cmd": ["true"]}}],
             "output": [{"widget": widget, "from": "s"}]
         })))
+    }
+
+    /// Of a view with one action per key, all for the procedure `p1`.
+    fn action_diagnostics(keys: &[&str]) -> Vec<String> {
+        let actions: Vec<_> = keys
+            .iter()
+            .map(|key| json!({"key": key, "run": "p1"}))
+            .collect();
+        let mut deck = deck_with_procedure(json!({
+            "name": "p1",
+            "doc": "d",
+            "steps": [{"exec": {"cmd": ["true"]}}]
+        }));
+        deck.sections[0].section.views = vec![
+            serde_json::from_value(json!({
+                "name": "V",
+                "sources": {"a": {"exec": {"cmd": ["true"]}}},
+                "layout": {"widget": {"type": "log", "from": "a"}},
+                "actions": actions,
+            }))
+            .unwrap(),
+        ];
+        validate(&deck).iter().map(Diagnostic::to_string).collect()
+    }
+
+    #[test]
+    fn action_on_a_key_that_always_does_something_else_is_a_warning() {
+        let warning = |key: &str, does: &str| {
+            format!("warning: test.yaml: view V: action {key}: never runs: {key:?} always {does}")
+        };
+        let expected = [
+            warning("j", "moves down"),
+            warning("k", "moves up"),
+            warning("q", "goes back"),
+            warning("?", "shows the keys"),
+        ];
+        assert_eq!(action_diagnostics(&["j", "k", "q", "?"]), expected);
+    }
+
+    #[test]
+    fn action_on_more_or_less_than_one_character_is_a_warning() {
+        for key in ["enter", "F5", "ctrl+x", ""] {
+            let expected = format!(
+                "warning: test.yaml: view V: action {key}: never runs: the key has to be one \
+                 character, not {key:?}"
+            );
+            assert_eq!(action_diagnostics(&[key]), [expected]);
+        }
+    }
+
+    #[test]
+    fn second_action_on_a_key_is_a_warning() {
+        let expected = "warning: test.yaml: view V: action x: never runs: an earlier action of \
+                        this view has the key \"x\"";
+        assert_eq!(action_diagnostics(&["x", "a", "x"]), [expected]);
+    }
+
+    #[test]
+    fn action_on_a_key_it_can_have_is_accepted() {
+        let keys = ["x", "X", "r", "/", "s", "S", "1", "é", " "];
+        assert_eq!(action_diagnostics(&keys), [""; 0]);
     }
 
     #[test]
