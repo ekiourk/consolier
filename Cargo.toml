@@ -13,7 +13,6 @@ license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
 anyhow = "1"
-chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 clap = { version = "4", features = ["derive", "env"] }
 clap_mangen = "0.2"
 futures-util = "0.3"
@@ -49,6 +48,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-pki-types = "1"
 tonic = { version = "0.13", features = ["tls-ring", "router"] }
 tonic-health = "0.13"
+time = { version = "0.3", default-features = false, features = ["parsing", "std"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "time", "sync", "io-util", "net", "signal"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 tokio-util = "0.7"

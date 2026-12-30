@@ -8,13 +8,13 @@ license.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
-chrono = { workspace = true }
 consolier-core = { workspace = true }
 consolier-expr = { workspace = true }
 consolier-spec = { workspace = true }
 indexmap = { workspace = true }
 ratatui = { workspace = true }
 serde_json = { workspace = true }
+time = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 

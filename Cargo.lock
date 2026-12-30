@@ -611,7 +611,6 @@ version = "1.0.0-rc.3"
 dependencies = [
  "anyhow",
  "async-trait",
- "chrono",
  "consolier-core",
  "consolier-expr",
  "consolier-spec",
@@ -620,6 +619,7 @@ dependencies = [
  "ratatui",
  "serde_json",
  "serde_yaml_ng",
+ "time",
  "tokio",
  "tokio-util",
  "tracing",

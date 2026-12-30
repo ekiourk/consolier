@@ -1,9 +1,10 @@
 //! Values of a table column as an age, a size or a status.
 
-use chrono::{DateTime, NaiveDateTime};
 use consolier_spec::Show;
 use ratatui::style::Style;
 use serde_json::Value;
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::theme;
 
@@ -42,14 +43,13 @@ fn seconds(value: &Value) -> Option<f64> {
     let Value::String(text) = value else {
         return value.as_f64();
     };
+    // The sql connector writes "2026-12-30 10:00:00 UTC", or no zone at all.
     let text = text.trim();
-    let time = DateTime::parse_from_rfc3339(text).map(|time| time.to_utc());
-    // As the sql connector writes them.
-    let plain = text.strip_suffix(" UTC").unwrap_or(text);
-    let time = time.or_else(|_| {
-        NaiveDateTime::parse_from_str(plain, "%Y-%m-%d %H:%M:%S%.f").map(|time| time.and_utc())
-    });
-    Some(time.ok()?.timestamp_millis() as f64 / 1000.0)
+    let text = text.strip_suffix(" UTC").unwrap_or(text);
+    let text = text.replacen(' ', "T", 1);
+    let time = OffsetDateTime::parse(&text, &Rfc3339)
+        .or_else(|_| OffsetDateTime::parse(&format!("{text}Z"), &Rfc3339));
+    Some(time.ok()?.unix_timestamp_nanos() as f64 / 1e9)
 }
 
 fn age(seconds: f64) -> String {
