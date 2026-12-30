@@ -1,0 +1,126 @@
+section: Service
+doc: The health of one service, and what to do about it.
+
+views:
+  - name: Service
+    doc: "Choose a pod with jk to see its details. l shows its logs, x restarts a deployment."
+    refresh: 5s
+    sources:
+      pods:
+        kubernetes: {conn: cluster, op: list, kind: Pod, selector: "{{ profile.selector }}"}
+        transform: |
+          def age: (now - fromdateiso8601) as $s
+            | if $s < 3600 then "\($s / 60 | floor)m"
+              elif $s < 86400 then "\($s / 3600 | floor)h"
+              else "\($s / 86400 | floor)d" end;
+          [.items[]
+            | [.status.initContainerStatuses[]?, .status.containerStatuses[]?] as $all
+            | [.status.containerStatuses[]? | select(.ready)] as $ready
+            | {
+                name: .metadata.name,
+                state: (if .metadata.deletionTimestamp then "Terminating" else
+                  ([$all[].state.waiting?.reason? // empty] | first)
+                  // (if .status.phase == "Running" then null else
+                    ([$all[].state.terminated?.reason? // empty] | last) end)
+                  // .status.phase end),
+                ready: "\($ready | length)/\(.spec.containers | length)",
+                restarts: ([$all[].restartCount // 0] | add // 0),
+                age: (.metadata.creationTimestamp | age),
+                node: .spec.nodeName,
+                ip: .status.podIP,
+                containers: [.spec.containers[].name],
+                ok: ((.metadata.deletionTimestamp != null)
+                  or .status.phase == "Succeeded"
+                  or (.status.phase == "Running"
+                    and ($ready | length) == (.spec.containers | length)))
+              }]
+      deployments:
+        kubernetes: {conn: cluster, op: list, api_version: apps/v1, kind: Deployment, selector: "{{ profile.selector }}"}
+        transform: |
+          [.items[] | {
+            name: .metadata.name,
+            ready: (.status.readyReplicas // 0),
+            updated: (.status.updatedReplicas // 0),
+            wanted: .spec.replicas,
+            images: [.spec.template.spec.containers[].image]
+          }]
+      warnings:
+        kubernetes: {conn: cluster, op: list, kind: Event}
+        transform: |
+          [.items[] | select(.type == "Warning")
+            | {at: (.lastTimestamp // .metadata.creationTimestamp), object: .involvedObject.name, reason, message}
+            | select(now - (.at | fromdateiso8601) < 3600)]
+          | sort_by(.at)
+          | map("\(.at[11:16])  \(.object)  \(.reason): \(.message)")
+    layout:
+      direction: vertical
+      children:
+        - size: "3"
+          direction: horizontal
+          children:
+            - widget: {type: status, label: pods, assert: '.pods | length > 0 and all(.[]; .ok)'}
+            - widget: {type: status, label: deployments, assert: '.deployments | all(.[]; .ready >= .wanted and .updated >= .wanted)'}
+            - widget: {type: status, label: no warnings in the last hour, assert: '.warnings | all(.[]; false)', warn_only: true}
+        - direction: horizontal
+          children:
+            - size: "65%"
+              widget:
+                type: table
+                from: pods
+                columns: [name, state, ready, restarts, age]
+                filter: true
+                highlight: {when: '.ok | not', style: fail}
+            - widget: {type: keyvalue, from: 'pods | .[$selected] | del(.ok)'}
+        - size: "5"
+          widget:
+            type: text
+            from: 'deployments | .[] | "\(.name)  \(.ready)/\(.wanted) ready  \(.images | join(", "))"'
+        - size: "7"
+          # Of the whole namespace: a warning does not carry the service's label.
+          widget: {type: log, from: warnings}
+    actions:
+      - {key: l, run: logs, params: {pod: "{{ row.name }}"}}
+      - {key: x, run: restart}
+
+procedures:
+  - name: logs
+    doc: The last 500 lines of a pod.
+    params:
+      - name: pod
+        type: choice
+        required: true
+        doc: "the pod; ←/→ goes through them"
+        choices_from:
+          kubernetes: {conn: cluster, op: list, kind: Pod, selector: "{{ profile.selector }}"}
+          transform: '.items[].metadata.name'
+      - {name: container, type: string, default: "", doc: "empty for the pod's first container"}
+    steps:
+      - id: container
+        doc: Finds the pod's first container.
+        kubernetes: {conn: cluster, op: get, kind: Pod, name: "{{ params.pod }}"}
+        transform: '.object.spec.containers[0].name'
+      - id: logs
+        kubernetes: {conn: cluster, op: logs, name: "{{ params.pod }}", container: "{{ params.container or steps.container }}"}
+    output:
+      - {widget: log, from: logs}
+
+  - name: restart
+    doc: |
+      Replaces the pods of a deployment one after another, and waits until the
+      new ones are ready. Needs kubectl.
+    destructive: true
+    params:
+      - name: deployment
+        type: choice
+        required: true
+        doc: "the deployment; ←/→ goes through them"
+        choices_from:
+          kubernetes: {conn: cluster, op: list, api_version: apps/v1, kind: Deployment, selector: "{{ profile.selector }}"}
+          transform: '.items[].metadata.name'
+    steps:
+      - id: restart
+        exec: {cmd: [kubectl, "--context={{ profile.context }}", "--namespace={{ profile.namespace }}", rollout, restart, "deployment/{{ params.deployment }}"]}
+      - id: wait
+        doc: Says what is missing while it waits, for up to three minutes.
+        exec: {cmd: [kubectl, "--context={{ profile.context }}", "--namespace={{ profile.namespace }}", rollout, status, "deployment/{{ params.deployment }}", --timeout=180s]}
+        timeout: 200s

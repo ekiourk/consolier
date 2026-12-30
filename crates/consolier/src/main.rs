@@ -109,7 +109,8 @@ enum DeckCmd {
         /// Directory to create (its basename becomes the deck name).
         name: PathBuf,
         /// `starter` (minimal), `demo` (the tour that `consolier demo` opens)
-        /// or `linux-host` (the full dogfood deck).
+        /// `linux-host` (the full dogfood deck) or `kubernetes` (one service in
+        /// a cluster).
         #[arg(long, default_value = "starter")]
         template: String,
     },
@@ -299,7 +300,13 @@ profiles:
             .iter()
             .map(|(n, c)| (*n, c.to_string()))
             .collect(),
-        other => anyhow::bail!("unknown template {other:?} (starter, demo, linux-host)"),
+        "kubernetes" => consolier::templates::KUBERNETES
+            .iter()
+            .map(|(n, c)| (*n, c.to_string()))
+            .collect(),
+        other => {
+            anyhow::bail!("unknown template {other:?} (starter, demo, linux-host, kubernetes)")
+        }
     };
     std::fs::create_dir_all(dir)?;
     for (name, content) in files {

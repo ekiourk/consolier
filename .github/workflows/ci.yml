@@ -25,13 +25,15 @@ jobs:
         run: cargo run -p consolier -- validate --deck decks/linux-host
       - name: demo deck is valid
         run: cargo run -p consolier -- validate --deck decks/demo
+      - name: kubernetes deck is valid
+        run: cargo run -p consolier -- validate --deck decks/kubernetes
       - name: schema is current
         run: |
           cargo run -p consolier -- schema --out schema
           git diff --exit-code schema
 
-  # The kubernetes connector against a real API server, in a cluster that
-  # exists only on this machine and only for this job.
+  # The kubernetes connector and deck against a real API server, in a cluster
+  # that exists only on this machine and only for this job.
   cluster:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -45,6 +47,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - run: scripts/test-cluster.sh "$RUNNER_TEMP/cluster"
       - run: cargo test -p consolier-connectors --test kubernetes_cluster -- --ignored
+        env:
+          CONSOLIER_TEST_CLUSTER: ${{ runner.temp }}/cluster
+      - run: cargo test -p consolier --test kubernetes_deck -- --ignored
         env:
           CONSOLIER_TEST_CLUSTER: ${{ runner.temp }}/cluster
       - if: always()

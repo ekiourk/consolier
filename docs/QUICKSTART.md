@@ -70,6 +70,21 @@ dogfood deck: systemd units with restart/stop/log actions, disks, network
 checks (dns/tcp/tls expiry), pending updates, journal. All of it comes from
 YAML you can read in ten minutes and edit in one.
 
+## A deck for a service in Kubernetes
+
+```sh
+consolier deck new shop --template kubernetes
+```
+
+One screen for one service: whether its pods and deployments are healthy, the
+details of the selected pod, and the recent warnings of its namespace. `l`
+shows a pod's logs. `x` restarts a deployment after asking, and waits until the
+new pods are ready; this needs `kubectl`.
+
+Fill in the three settings at the top of `shop/deck.yaml` first: the context,
+the namespace, and the label that your pods and deployments share. Then run
+`consolier --deck shop`.
+
 ## Point it at your own systems
 
 Declare connections in `deck.yaml` and call them from steps:

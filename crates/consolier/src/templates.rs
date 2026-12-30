@@ -20,3 +20,15 @@ pub const DEMO: &[(&str, &str)] = &[
         include_str!("../../../decks/demo/4-outcomes.yaml"),
     ),
 ];
+
+/// The files of `decks/kubernetes`.
+pub const KUBERNETES: &[(&str, &str)] = &[
+    (
+        "deck.yaml",
+        include_str!("../../../decks/kubernetes/deck.yaml"),
+    ),
+    (
+        "service.yaml",
+        include_str!("../../../decks/kubernetes/service.yaml"),
+    ),
+];

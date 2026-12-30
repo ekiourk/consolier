@@ -1,0 +1,16 @@
+name: kubernetes
+doc: One service in a Kubernetes cluster, with what you need when it is unwell.
+spec_version: 0
+
+# Fill in these three. Every view and procedure uses them.
+profiles:
+  defaults:
+    context: &context my-cluster # from: kubectl config get-contexts
+    namespace: &namespace my-namespace
+    selector: app=my-app # the label of your pods and deployments
+
+# Takes the values above, so that what you see and what you restart are always
+# in the same cluster. For a second cluster, make a second deck and not a
+# second profile: a profile would change only one of the two.
+connections:
+  cluster: {type: kubernetes, context: *context, namespace: *namespace}

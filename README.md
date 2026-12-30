@@ -29,5 +29,6 @@ inside the app (press `?`), and as the generated man page. Start with
 [Quickstart](docs/QUICKSTART.md) and [Philosophy](docs/PHILOSOPHY.md).
 [CHANGELOG.md](CHANGELOG.md) lists what changed and what to do when upgrading.
 The [`decks/demo`](decks/demo) deck shows every widget, input type and outcome;
-`consolier demo` opens it. The shipped [`decks/linux-host`](decks/linux-host) deck operates a plain Linux
+`consolier demo` opens it. [`decks/kubernetes`](decks/kubernetes) follows one service in a cluster. The
+shipped [`decks/linux-host`](decks/linux-host) deck operates a plain Linux
 machine and doubles as the spec's conformance suite.
