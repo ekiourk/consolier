@@ -80,8 +80,26 @@ pub fn title_style() -> Style {
     Style::default().fg(accent()).add_modifier(Modifier::BOLD)
 }
 
+/// Swaps the terminal's own text and background colors, which are readable
+/// together on a light and on a dark theme.
 pub fn selected_style() -> Style {
-    Style::default()
-        .bg(Color::Indexed(237))
-        .add_modifier(Modifier::BOLD)
+    Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_has_no_colors_of_its_own() {
+        // The terminal may be light or dark, and consolier cannot tell: a
+        // fixed background is unreadable with the text of one of the two.
+        let style = selected_style();
+        assert_eq!((style.fg, style.bg), (None, None));
+    }
+
+    #[test]
+    fn selection_stands_out() {
+        assert!(selected_style().add_modifier.contains(Modifier::REVERSED));
+    }
 }
