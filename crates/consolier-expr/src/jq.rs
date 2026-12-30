@@ -14,9 +14,25 @@ pub fn jq_eval(src: &str, input: &serde_json::Value) -> Result<Vec<serde_json::V
         let inputs = RcIter::new(core::iter::empty());
         filter
             .run((Ctx::new([], &inputs), Val::from(input)))
-            .map(|r| r.map(serde_json::Value::from).map_err(|e| e.to_string()))
+            .map(|r| {
+                r.map(serde_json::Value::from)
+                    .map_err(|e| explain(e.to_string()))
+            })
             .collect()
     })
+}
+
+/// Unlike the usual jq, the engine refuses to read from null. Its own words for
+/// that do not help to find what is wrong.
+fn explain(error: String) -> String {
+    match error.as_str() {
+        "cannot use null as iterable (array or object)" => {
+            "read a field or items of a missing value (null); \
+             where it may be missing, write `.a.b? // null` or `.a[]?`"
+                .into()
+        }
+        _ => error,
+    }
 }
 
 fn with_filter<T>(
