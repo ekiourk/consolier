@@ -27,6 +27,8 @@ jobs:
         run: cargo run -p consolier -- validate --deck decks/demo
       - name: kubernetes deck is valid
         run: cargo run -p consolier -- validate --deck decks/kubernetes
+      - name: orders deck is valid
+        run: cargo run -p consolier -- validate --deck decks/orders
       - name: schema is current
         run: |
           cargo run -p consolier -- schema --out schema

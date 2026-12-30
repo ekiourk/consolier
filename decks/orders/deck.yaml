@@ -1,0 +1,50 @@
+name: orders
+doc: |
+  One service with a problem to solve: orders are slow. All data is made up.
+  The only thing it changes is one small file, with the time of your restart.
+spec_version: 0
+
+profiles:
+  defaults:
+    # Stands in for the cluster, the metrics and the database. In your own deck
+    # the sources call those directly, as the example in the README does.
+    acme: |
+      file="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/consolier-orders-restarted"
+      now=$(date +%s)
+      restarted=$(cat "$file" 2>/dev/null)
+      case "$restarted" in ''|*[!0-9]*) restarted=0 ;; esac
+      since=$((now - restarted))
+      # Ten minutes after a restart the worker is stuck again.
+      if [ "$since" -lt 600 ]; then
+        worker=orders-worker-7f9c4-m2xkd ready=false started=$restarted
+        [ "$since" -ge 3 ] && ready=true
+        left=$((since < 40 ? 40 - since : 0))
+      else
+        worker=orders-worker-7f9c4-c8tqp ready=false started=$((now - 540000)) left=40
+      fi
+      case "$1" in
+        pods)
+          cat <<END
+      [{"name":"orders-api-5d8b6-h4vzn","ready":true,"started":$((now - 270000))},
+      {"name":"orders-api-5d8b6-w9rlf","ready":true,"started":$((now - 269000))},
+      {"name":"$worker","ready":$ready,"started":$started}]
+      END
+          ;;
+        waiting) echo $((left * 60 + now % 7 + 3)) ;;
+        response_time) echo $((left * 50 + 120 + now % 11 * 6)) ;;
+        logs)
+          case "$2" in
+            "$worker")
+              if [ "$left" -eq 40 ] && [ "$since" -ge 600 ]; then
+                echo "INFO   order 10411 processed in 84 ms"
+                echo "INFO   order 10412 processed in 91 ms"
+                echo "ERROR  lost the connection to the database"
+                echo "WARN   waiting for the database, no orders are processed"
+              else
+                echo "INFO   connected to the database"
+                echo "INFO   processing the orders that are waiting"
+              fi ;;
+            *) echo "INFO   order received, handed to the worker" ;;
+          esac ;;
+        restart) echo "$now" >"$file" && echo "worker replaced" ;;
+      esac
