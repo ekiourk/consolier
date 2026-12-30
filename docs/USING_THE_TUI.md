@@ -1,8 +1,9 @@
 # Using the TUI
 
 `consolier --deck DIR` opens the deck's home screen. The hint bar at the
-bottom of each screen lists the keys that work there, so everything below is
-also discoverable as you go. To try it all without a deck of your own, run
+bottom of each screen lists the keys that work there. `?` explains them all in
+a window, with the signs that are on the screen (see [Keys and
+signs](#keys-and-signs)). To try it all without a deck of your own, run
 `consolier demo`.
 
 ## Screens
@@ -42,7 +43,7 @@ aborts on failure and skips destructive procedures; `e` exports the report.
 |-----|--------|
 | `ctrl+p` or `/` (home) | fuzzy palette: jump to any view or procedure |
 | `a` (home) | run every procedure of the selected section |
-| `?` (or `F1`) | this manual; `?` types normally inside forms and filters |
+| `?` or `F1` | the keys and signs of this screen; again for this manual. In forms and filters `?` is typed, so use `F1` |
 | `F12` | log drawer (see below) |
 | `esc` | back / cancel / release focus |
 | `q` | quit (home) / back elsewhere |
@@ -54,6 +55,35 @@ filter, `s`/`S` to sort by column and direction, `r` to refresh.
 Runs add: `←→` (or `h`/`l`) to select a step, `r` for its formatted or raw
 result, enter to fold a branch of a tree, `o` for the declared output or everything printed, `jk` to scroll,
 `g`/`G` for the top or the end, and tab to move between several output panels.
+
+## Keys and signs
+
+`?` opens a window over the current screen. It lists every key that works there,
+with the actions of a view and what they do, and explains the signs and results
+on that screen:
+
+| sign | meaning |
+|------|---------|
+| `◨` | a view |
+| `▸` | a procedure in the menu; elsewhere a folded branch |
+| `▾` | an open branch |
+| `⚠` | a procedure that can destroy something; in a view, data that could not be fetched |
+| `⟳` | running, or fetching data |
+| `↕` | the column that sorts the rows, with `↑` or `↓` for the direction |
+| `✗` | what keeps a form from running |
+| `▌` | where the text you type goes |
+| `•••` | a secret |
+| `…` | more than fits, or not finished |
+
+| result | meaning |
+|--------|---------|
+| `OK` | as expected |
+| `WARN` | not as expected, but the deck says it is only a warning |
+| `FAIL` | checked, and not as expected |
+| `ERROR` | it could not run or be checked, or it was cancelled |
+| `SKIP` | it did not run |
+
+What runs or refreshes goes on while the window is open. `esc` closes it.
 
 ## Links
 

@@ -7,9 +7,9 @@ expression: "render(80, 24, |f| screen.render(f))"
 │Quickstart        ││                                                          │
 │Philosophy        ││consolier --deck DIR opens the deck's home screen. The    │
 │The deck spec     ││hint bar at the bottom of each screen lists the keys that │
-│Plugins           ││work there, so everything below is also discoverable as   │
-│                  ││you go. To try it all without a deck of your own, run     │
-│                  ││consolier demo.                                           │
+│Plugins           ││work there. ? explains them all in a window, with the     │
+│                  ││signs that are on the screen (see Keys and signs). To try │
+│                  ││it all without a deck of your own, run consolier demo.    │
 │                  ││                                                          │
 │                  ││Screens                                                   │
 │                  ││                                                          │

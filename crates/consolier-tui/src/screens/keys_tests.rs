@@ -1,11 +1,12 @@
 //! `?` shows the keys of the current screen in a window.
 
-use consolier_core::{Redactor, Registry};
+use consolier_core::{Redactor, Registry, RunEvent};
 use consolier_spec::{Deck, LoadedSection};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::style::Modifier;
 use serde_json::{Value, json};
 
 use super::form::FormScreen;
@@ -377,4 +378,174 @@ fn view_that_fetches_data_says_so_without_moving_its_bar() {
     let after = before.replace("   r refresh   ", "   ⟳ refresh   ");
     assert_ne!(after, before);
     assert_eq!(draw(&mut app), after);
+}
+
+/// The part of the window that explains signs, after opening it.
+fn signs(app: &mut App) -> String {
+    draw(app);
+    let shown = press(app, F1);
+    let start = shown.find("Signs on this screen").unwrap_or(shown.len());
+    let window = shown[start..].lines();
+    let window = window.take_while(|line| !line.contains("esc close"));
+    window.collect::<Vec<_>>().join("\n")
+}
+
+/// A view with every kind of sign.
+fn busy_view() -> App {
+    let view = json!({
+        "name": "Busy",
+        "sources": {"rows": {"exec": {"cmd": ["true"]}}, "broken": {"exec": {"cmd": ["true"]}}},
+        "layout": {"children": [
+            {"size": "3", "direction": "horizontal", "children": [
+                {"widget": {"type": "status", "label": "a", "assert": "true"}},
+                {"widget": {"type": "status", "label": "b", "assert": "false", "warn_only": true}},
+                {"widget": {"type": "status", "label": "c", "assert": "false"}},
+                {"widget": {"type": "status", "label": "d", "assert": ".rows + 1"}},
+            ]},
+            {"widget": {"type": "table", "from": "rows", "columns": ["n", "long"], "filter": true}},
+            {"widget": {"type": "tree", "from": "rows"}},
+            {"widget": {"type": "log", "from": "broken"}},
+        ]},
+    });
+    let redact = Redactor::new(["hunter2hunter2".to_string()]);
+    let mut screen = ViewScreen::new(serde_json::from_value(view).unwrap(), &redact);
+    let rows = json!([{"n": "hunter2hunter2", "long": "x".repeat(200)}]);
+    let broken = json!({"success": false, "error": "no answer"});
+    let data = [("rows".to_string(), rows), ("broken".to_string(), broken)];
+    screen.set_snapshot(data.into_iter().collect());
+    let mut app = app();
+    app.screens.push(Screen::View(Box::new(screen)));
+    draw(&mut app);
+    for key in ["s", "r"] {
+        let Some(Screen::View(screen)) = app.screens.last_mut() else {
+            unreachable!()
+        };
+        let _ = screen.on_key(event(key));
+    }
+    type_text(&mut app, "/x");
+    app
+}
+
+fn secret_form() -> App {
+    let mut app = app();
+    let procedure = json!({
+        "name": "p", "destructive": true, "steps": steps(),
+        "params": [{"name": "token", "type": "secret", "required": true, "default": "abc"}],
+    });
+    let procedure = serde_json::from_value(procedure).unwrap();
+    let form = FormScreen::new(procedure, &Default::default(), &Redactor::default());
+    app.screens.push(Screen::Form(form));
+    app
+}
+
+fn running() -> App {
+    let mut app = app();
+    let procedure = app.find_procedure("stop-unit").unwrap().clone();
+    let mut screen = super::run::RunScreen::new(&procedure, json!({}), &Redactor::default());
+    screen.on_run_event(RunEvent::StepStarted { index: 0, id: None });
+    let (active, _) = app.new_run();
+    app.screens.push(Screen::Run(screen, active));
+    app
+}
+
+fn folded_run() -> App {
+    let mut app = finished_run();
+    draw(&mut app);
+    press(&mut app, KeyCode::Enter);
+    app
+}
+
+#[test]
+fn every_sign_on_a_screen_is_explained() {
+    let screens: [(&str, Make); 8] = [
+        ("home", app),
+        ("view", view),
+        ("busy view", busy_view),
+        ("form", form),
+        ("secret form", secret_form),
+        ("run", finished_run),
+        ("running", running),
+        ("folded", folded_run),
+    ];
+    for (name, make) in screens {
+        let shown = draw(&mut make());
+        let (screen, _bar) = shown.trim_end().rsplit_once('\n').unwrap();
+        let explained = signs(&mut make());
+        let is_sign = |c: &char| {
+            let line = matches!(c, '─'..='╿' | '—' | '·' | '←'..='↓');
+            !c.is_ascii() && !c.is_alphanumeric() && !line
+        };
+        for sign in screen.chars().filter(is_sign) {
+            assert!(
+                explained.contains(&format!("│ {sign}")),
+                "{name} {sign}:\n{explained}"
+            );
+        }
+    }
+}
+
+#[test]
+fn results_are_explained_if_they_are_on_the_screen() {
+    let explained = signs(&mut busy_view());
+    for result in ["OK", "WARN", "FAIL", "ERROR"] {
+        assert!(explained.contains(&format!("│ {result} ")), "{explained}");
+    }
+    assert!(!explained.contains("SKIP"), "{explained}");
+    assert!(signs(&mut finished_run()).contains("│ OK "));
+    // The same word in some text is not a result.
+    let mut app = app();
+    let run = Run::new(steps(), json!([]), &[(0, "FAIL WARN")], &[ok(json!({}))]);
+    let (active, _) = app.new_run();
+    app.screens.push(Screen::Run(run.screen, active));
+    let explained = signs(&mut app);
+    assert!(
+        !explained.contains("FAIL") && !explained.contains("WARN"),
+        "{explained}"
+    );
+}
+
+#[test]
+fn signs_have_the_colors_they_have_on_the_screen() {
+    let mut app = finished_run();
+    state(&mut app);
+    app.on_key(KeyEvent::from(F1));
+    let (shown, ..) = state(&mut app);
+    let results = shown.content.windows(3).filter(|cells| {
+        let text: String = cells.iter().map(|cell| cell.symbol()).collect();
+        text == "OK " && cells[0].modifier.contains(Modifier::BOLD)
+    });
+    let colors: Vec<_> = results.map(|cells| cells[0].fg).collect();
+    // One in the list of steps, one in the window.
+    assert_eq!(colors, [colors[0]; 2]);
+}
+
+#[test]
+fn open_branch_has_the_same_sign_in_a_view_and_a_run() {
+    let shown = draw(&mut busy_view());
+    assert!(shown.contains("▾ [0]") && !shown.contains('▸'), "{shown}");
+}
+
+#[test]
+fn wrapped_explanations_line_up() {
+    let mut app = view();
+    draw(&mut app);
+    app.on_key(KeyEvent::from(F1));
+    for width in 30..80 {
+        let shown = render(width, 60, |f| super::render(&mut app, f));
+        let window = shown
+            .lines()
+            .skip_while(|line| !line.contains("On this screen"));
+        let start = "│ esc q    ".chars().count();
+        for line in window.take_while(|line| !line.contains("esc close")) {
+            let inside = line
+                .split_once("│ ")
+                .filter(|(_, rest)| rest.starts_with("         "));
+            let Some((before, _)) = inside else { continue };
+            let text: String = line.chars().skip(before.chars().count() + start).collect();
+            assert!(
+                !text.starts_with(' ') || text.trim_matches([' ', '│']).is_empty(),
+                "{width}: {line}"
+            );
+        }
+    }
 }

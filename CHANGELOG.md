@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **`?` shows the keys of the current screen in a window**, with the actions of
+  a view and what the signs and results on the screen mean. Press it again for
+  the manual, which it used to open. `F1` does the same, also in forms and
+  filters, where `?` is typed as text.
+- **`?` can be typed in the palette.** It used to open the manual.
+- **Branches of a `tree` in a view have the sign of an open branch**, `▾`, as in
+  the result of a run.
 - **Web addresses on the screen are links.** They are underlined, and most
   terminals open them with ctrl+click, also where an address is cut or wrapped.
 - **`[text](url)` in Markdown is a link** if it is a web address. The address

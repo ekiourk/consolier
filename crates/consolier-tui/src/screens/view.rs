@@ -52,7 +52,7 @@ fn tree_lines(
                 let k = redact.redact_str(k);
                 match v {
                     Value::Object(_) | Value::Array(_) => {
-                        out.push(format!("{pad}▸ {k}"));
+                        out.push(format!("{pad}▾ {k}"));
                         tree_lines(v, depth + 1, limits, out, redact);
                     }
                     other => out.push(format!("{pad}{k}: {}", crate::data::cell(other))),
@@ -63,7 +63,7 @@ fn tree_lines(
             for (i, v) in items.iter().enumerate() {
                 match v {
                     Value::Object(_) | Value::Array(_) => {
-                        out.push(format!("{pad}▸ [{i}]"));
+                        out.push(format!("{pad}▾ [{i}]"));
                         tree_lines(v, depth + 1, limits, out, redact);
                     }
                     other => out.push(format!("{pad}[{i}]: {}", crate::data::cell(other))),
