@@ -11,37 +11,15 @@ The screen of the `orders` service shows three red checks: orders take two
 seconds, thousands are waiting, and a pod is not ready. The table shows which
 one: the worker.
 
-1. Select the worker and press `l`. Its logs say that it lost the connection
-   to the database.
+1. Select the worker, press `l` and then enter. Its logs say that it lost the
+   connection to the database.
 2. Press `x` and confirm. The worker is replaced.
 3. Watch the queue get shorter, until all three checks are green.
 
-Half a minute after the restart, it looks like this:
+![The orders screen with three red checks. The worker's logs are opened, the
+worker is restarted, and the checks turn green.](assets/orders.gif)
 
-```text
-┌──────────────────────────┐┌──────────────────────────┐┌──────────────────────────┐
-│   FAIL  orders are fast  ││   FAIL  queue is short   ││  OK  all pods are ready  │
-└──────────────────────────┘└──────────────────────────┘└──────────────────────────┘
-┌ response_time (606.00) ────────────────┐┌ waiting (547.00) ──────────────────────┐
-│2330.8│⣀⣀⣀⡀     ⣀                       ││2594.1│⣀⣀⣀⣀⣀⣀⣀⣀⣀⣀                       │
-│      │   ⠈⠉⠉⠉⠉⠉ ⢣                      ││      │          ⢣                      │
-│      │           ⠣⢄⡀                   ││      │           ⠣⢄⡀                   │
-│      │             ⠈⠒⢄                 ││      │             ⠈⠒⢄                 │
-│      │                ⠉⠢⢄              ││      │                ⠉⠒⠤⣀             │
-│      │                   ⠉⠒⠤⣀          ││      │                    ⠉⠢⢄          │
-│      │                       ⠉⠒⠤⣀      ││      │                       ⠉⠒⠤⣀      │
-│      │                           ⠑⢄    ││      │                           ⠑⠢⡀   │
-│      │                             ⠉⠢⢄⡀││      │                             ⠈⠢⢄⡀│
-│449.2 │                                ⠈││360.9 │                                ⠈│
-└────────────────────────────────────────┘└────────────────────────────────────────┘
-┌ pods (3/3) ──────────────────────────────────────────────────────────────────────┐
-│name                                     ready               started              │
-│orders-api-5d8b6-h4vzn                   true                3d                   │
-│orders-api-5d8b6-w9rlf                   true                3d                   │
-│orders-worker-7f9c4-m2xkd                true                31s                  │
-└──────────────────────────────────────────────────────────────────────────────────┘
- esc back   jk move   r refresh   s/S sort   l logs   x restart-worker
-```
+(Half a minute of waiting is cut out before the end.)
 
 Try it yourself. The data is made up, so you need no cluster:
 
