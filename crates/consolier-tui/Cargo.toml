@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 anyhow = { workspace = true }
+chrono = { workspace = true }
 consolier-core = { workspace = true }
 consolier-expr = { workspace = true }
 consolier-spec = { workspace = true }

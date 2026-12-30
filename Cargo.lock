@@ -611,6 +611,7 @@ version = "1.0.0-rc.3"
 dependencies = [
  "anyhow",
  "async-trait",
+ "chrono",
  "consolier-core",
  "consolier-expr",
  "consolier-spec",

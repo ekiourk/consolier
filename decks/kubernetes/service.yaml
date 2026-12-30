@@ -9,10 +9,6 @@ views:
       pods:
         kubernetes: {conn: cluster, op: list, kind: Pod, selector: "{{ profile.selector }}"}
         transform: |
-          def age: (now - fromdateiso8601) as $s
-            | if $s < 3600 then "\($s / 60 | floor)m"
-              elif $s < 86400 then "\($s / 3600 | floor)h"
-              else "\($s / 86400 | floor)d" end;
           [.items[]
             | [.status.initContainerStatuses[]?, .status.containerStatuses[]?] as $all
             | [.status.containerStatuses[]? | select(.ready)] as $ready
@@ -25,7 +21,7 @@ views:
                   // .status.phase end),
                 ready: "\($ready | length)/\(.spec.containers | length)",
                 restarts: ([$all[].restartCount // 0] | add // 0),
-                age: (.metadata.creationTimestamp | age),
+                age: .metadata.creationTimestamp,
                 node: .spec.nodeName,
                 ip: .status.podIP,
                 containers: [.spec.containers[].name],
@@ -67,7 +63,12 @@ views:
               widget:
                 type: table
                 from: pods
-                columns: [name, state, ready, restarts, age]
+                columns:
+                  - name
+                  - {name: state, show: status}
+                  - ready
+                  - restarts
+                  - {name: age, show: age}
                 filter: true
                 highlight: {when: '.ok | not', style: fail}
             - widget: {type: keyvalue, from: 'pods | .[$selected] | del(.ok)'}

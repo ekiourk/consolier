@@ -1,4 +1,5 @@
-use std::time::Instant;
+use std::cmp::Ordering;
+use std::time::{Instant, SystemTime};
 
 use consolier_core::Redactor;
 use consolier_spec::{Direction as SpecDir, LayoutNode, View, Widget, widget_from_exprs};
@@ -13,6 +14,7 @@ use super::columns;
 use super::markdown::Markdown;
 use crate::app::Nav;
 use crate::data;
+use crate::show;
 use crate::theme;
 
 /// How much of a tree is drawn.
@@ -377,9 +379,22 @@ impl ViewScreen {
             } => {
                 let raw_value = data::resolve_from(from, &self.snapshot, selected);
                 let shown_value = self.redacted(&raw_value);
-                let (cols, mut rows, mut items) = data::table_rows(&raw_value, columns);
-                let (_, shown_rows, _) = data::table_rows(&shown_value, columns);
-                let mut display_rows = shown_rows;
+                let fields: Vec<String> = columns.iter().map(|c| c.name.clone()).collect();
+                let (cols, mut rows, mut items) = data::table_rows(&raw_value, &fields);
+                let (_, mut display_rows, shown_items) = data::table_rows(&shown_value, &fields);
+                let now = SystemTime::UNIX_EPOCH.elapsed();
+                let now = now.map_or(0.0, |since| since.as_secs_f64());
+                // From the masked values, so a secret stays one.
+                for (row, item) in display_rows.iter_mut().zip(&shown_items) {
+                    for (cell, column) in row.iter_mut().zip(columns) {
+                        if let Some(show) = column.show
+                            && let Some(value) = item.get(&column.name)
+                            && let Some(text) = show::text(show, value, now)
+                        {
+                            *cell = text;
+                        }
+                    }
+                }
                 let names: Vec<String> = cols.iter().map(|c| self.redact.redact_str(c)).collect();
                 // From all rows, so that columns stay in place while filtering.
                 let wanted = columns::all_wanted(&names, &display_rows);
@@ -399,21 +414,23 @@ impl ViewScreen {
                     if !self.filter.is_empty() {
                         let needle = self.filter.to_lowercase();
                         order.retain(|&i| {
-                            rows[i].iter().any(|c| c.to_lowercase().contains(&needle))
+                            let mut cells = rows[i].iter().chain(&display_rows[i]);
+                            cells.any(|c| c.to_lowercase().contains(&needle))
                         });
                     }
                     if let Some((col, asc)) = self.sort {
+                        let show = columns.get(col).and_then(|c| Some((c, c.show?)));
+                        let keys: Vec<SortKey> = std::iter::zip(&rows, &items)
+                            .map(|(row, item)| {
+                                let special = show.and_then(|(column, show)| {
+                                    show::sort_key(show, item.get(&column.name)?, now)
+                                });
+                                let text = row.get(col).map_or("", String::as_str);
+                                SortKey::new(special, text)
+                            })
+                            .collect();
                         order.sort_by(|&a, &b| {
-                            let (a, b) = (
-                                rows[a].get(col).map(String::as_str).unwrap_or(""),
-                                rows[b].get(col).map(String::as_str).unwrap_or(""),
-                            );
-                            let ord = match (a.parse::<f64>(), b.parse::<f64>()) {
-                                (Ok(x), Ok(y)) => {
-                                    x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
-                                }
-                                _ => a.cmp(b),
-                            };
+                            let ord = keys[a].cmp(&keys[b]);
                             if asc { ord } else { ord.reverse() }
                         });
                     }
@@ -432,8 +449,18 @@ impl ViewScreen {
                     .iter()
                     .enumerate()
                     .map(|(i, cells)| {
-                        let cells = cells.iter().zip(&widths);
-                        let cells = cells.map(|(c, width)| Cell::from(columns::cut(c, *width)));
+                        let selected = is_focus && self.table_state.selected() == Some(i);
+                        let cells = cells.iter().zip(&widths).enumerate();
+                        let cells = cells.map(|(col, (text, width))| {
+                            let cell = Cell::from(columns::cut(text, *width));
+                            // The selected row swaps its colors, and yellow
+                            // behind the text would make it unreadable.
+                            let show = columns.get(col).and_then(|c| c.show);
+                            match show.and_then(|show| show::style(show, text)) {
+                                Some(style) if !selected => cell.style(style),
+                                _ => cell,
+                            }
+                        });
                         let mut row = Row::new(cells);
                         if let Some(h) = highlight
                             && let Some(item) = items.get(i)
@@ -670,5 +697,27 @@ fn size_constraint(size: Option<&str>) -> Constraint {
             Some(pct) => Constraint::Percentage(pct.trim().parse().unwrap_or(50)),
             None => Constraint::Length(s.trim().parse().unwrap_or(3)),
         },
+    }
+}
+
+/// What a table is sorted by: numbers by their value, and before any text.
+enum SortKey<'a> {
+    Number(f64),
+    Text(&'a str),
+}
+
+impl<'a> SortKey<'a> {
+    fn new(special: Option<f64>, text: &'a str) -> Self {
+        let number = special.or_else(|| text.parse().ok());
+        number.map_or(SortKey::Text(text), SortKey::Number)
+    }
+
+    fn cmp(&self, other: &SortKey) -> Ordering {
+        match (self, other) {
+            (SortKey::Number(a), SortKey::Number(b)) => a.total_cmp(b),
+            (SortKey::Text(a), SortKey::Text(b)) => a.cmp(b),
+            (SortKey::Number(_), SortKey::Text(_)) => Ordering::Less,
+            (SortKey::Text(_), SortKey::Number(_)) => Ordering::Greater,
+        }
     }
 }

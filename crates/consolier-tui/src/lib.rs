@@ -4,6 +4,7 @@
 mod app;
 mod data;
 mod screens;
+mod show;
 mod theme;
 
 pub use app::run_tui;

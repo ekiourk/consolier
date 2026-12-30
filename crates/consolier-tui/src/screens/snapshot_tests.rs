@@ -1008,3 +1008,108 @@ fn view_table_marks_cells_that_are_cut() {
     let shown = pods_table(50);
     assert!(shown.contains("answers every reques…│"), "{shown}");
 }
+
+/// A sorted, filterable table of jobs, each with a start in seconds ago.
+fn jobs_screen(jobs: serde_json::Value, sort: &str) -> ViewScreen {
+    let view: View = serde_json::from_value(json!({
+        "name": "Jobs",
+        "sources": {"jobs": {"exec": {"cmd": ["true"]}}},
+        "layout": {"widget": {"type": "table", "from": "jobs", "filter": true, "sort": sort, "columns": [
+            "name",
+            {"name": "started", "show": "age"},
+            {"name": "memory", "show": "size"},
+            {"name": "state", "show": "status"},
+        ]}},
+    }))
+    .unwrap();
+    let mut screen = ViewScreen::new(view, &Redactor::default());
+    screen.set_snapshot(IndexMap::from([("jobs".to_string(), jobs)]));
+    screen
+}
+
+/// This many seconds ago, and a bit, so that the test may take its time.
+fn ago(seconds: u64) -> u64 {
+    let now = std::time::SystemTime::UNIX_EPOCH.elapsed().unwrap();
+    now.as_secs() - seconds - 60
+}
+
+fn jobs() -> serde_json::Value {
+    json!([
+        {"name": "backup", "started": ago(3 * 86400), "memory": 1_400_000_000, "state": "failed"},
+        {"name": "import", "started": ago(2 * 3600), "memory": 900, "state": "running"},
+        {"name": "export", "started": null, "memory": 20_000_000, "state": "failed"},
+    ])
+}
+
+/// The rows of the table, top to bottom, by the names in the first column.
+fn job_order(shown: &str) -> Vec<&str> {
+    let lines = shown.lines().skip(2);
+    let names = lines.filter_map(|line| line.strip_prefix('│')?.split_whitespace().next());
+    names.take_while(|name| *name != "│").collect()
+}
+
+#[test]
+fn view_table_shows_ages_and_sizes() {
+    let mut screen = jobs_screen(jobs(), "name");
+    let shown = render(60, 8, |f| screen.render(f));
+    let backup = shown.lines().find(|l| l.contains("backup")).unwrap();
+    assert!(backup.contains(" 3d "), "{shown}");
+    assert!(backup.contains(" 1.4 GB "), "{shown}");
+}
+
+#[test]
+fn view_table_sorts_by_age_and_not_by_its_text() {
+    // As text, "2h" comes before "3d", but "10m" and "9d" would not.
+    let mut jobs = jobs();
+    jobs[0]["started"] = json!(ago(9 * 86400));
+    jobs[1]["started"] = json!(ago(10 * 60));
+    let shown = render(60, 8, |f| jobs_screen(jobs, "started").render(f));
+    // The one without a time comes last.
+    assert_eq!(job_order(&shown), ["import", "backup", "export"], "{shown}");
+}
+
+#[test]
+fn view_table_sorts_sizes_by_their_bytes() {
+    let shown = render(60, 8, |f| jobs_screen(jobs(), "memory").render(f));
+    assert_eq!(job_order(&shown), ["import", "export", "backup"], "{shown}");
+}
+
+#[test]
+fn view_table_colors_a_status_except_on_the_selected_row() {
+    use ratatui::style::Color;
+    let mut screen = jobs_screen(jobs(), "name");
+    let mut terminal = Terminal::new(TestBackend::new(60, 8)).unwrap();
+    terminal.draw(|f| screen.render(f)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let color_of = |row: u16| {
+        let line: Vec<&str> = (0..60).map(|x| buffer[(x, row)].symbol()).collect();
+        let start = line.concat().replace('│', "|").find("failed").unwrap();
+        buffer[(start as u16, row)].fg
+    };
+    // Its colors are swapped, and white on yellow, for one, is unreadable.
+    assert_eq!(color_of(2), Color::Reset);
+    assert_eq!(color_of(3), Color::Red);
+}
+
+#[test]
+fn view_filter_finds_what_is_shown() {
+    use ratatui::crossterm::event::{KeyCode, KeyEvent};
+    let mut screen = jobs_screen(jobs(), "name");
+    let _ = render(60, 8, |f| screen.render(f));
+    for key in "/1.4 g".chars() {
+        let _ = screen.on_key(KeyEvent::from(KeyCode::Char(key)));
+    }
+    let shown = render(60, 8, |f| screen.render(f));
+    assert_eq!(job_order(&shown), ["backup"], "{shown}");
+}
+
+#[test]
+fn view_table_sorts_numbers_mixed_with_text() {
+    // "9" < "10" as numbers, and "10" < "1a" < "9" as text: a circle.
+    let names = ["9", "10", "1a"].iter().cycle().take(60);
+    let jobs: Vec<_> = names.map(|name| json!({"name": name})).collect();
+    let shown = render(60, 70, |f| jobs_screen(json!(jobs), "name").render(f));
+    let mut order = job_order(&shown);
+    order.dedup();
+    assert_eq!(order, ["9", "10", "1a"], "{shown}");
+}

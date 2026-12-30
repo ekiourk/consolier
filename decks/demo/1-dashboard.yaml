@@ -8,13 +8,17 @@ views:
       services:
         exec:
           cmd:
-            - echo
-            - >-
-              [{"name":"web","state":"running","version":"2.4.1","restarts":0,"team":"storefront"},
-              {"name":"cart","state":"running","version":"1.9.0","restarts":1,"team":"storefront"},
-              {"name":"payments","state":"degraded","version":"3.2.7","restarts":4,"team":"billing"},
-              {"name":"search","state":"running","version":"0.8.3","restarts":0,"team":"discovery"},
-              {"name":"mailer","state":"stopped","version":"1.1.2","restarts":9,"team":"billing"}]
+            - sh
+            - -c
+            - |
+              now=$(date +%s)
+              cat <<END
+              [{"name":"web","state":"running","version":"2.4.1","restarts":0,"started":$((now - 11000)),"memory":412000000,"team":"storefront"},
+              {"name":"cart","state":"running","version":"1.9.0","restarts":1,"started":$((now - 2300)),"memory":96500000,"team":"storefront"},
+              {"name":"payments","state":"degraded","version":"3.2.7","restarts":4,"started":$((now - 300000)),"memory":1430000000,"team":"billing"},
+              {"name":"search","state":"running","version":"0.8.3","restarts":0,"started":$((now - 3500000)),"memory":2750000000,"team":"discovery"},
+              {"name":"mailer","state":"stopped","version":"1.1.2","restarts":9,"started":null,"memory":0,"team":"billing"}]
+              END
       events:
         exec:
           cmd:
@@ -41,10 +45,15 @@ views:
               widget:
                 type: table
                 from: 'services | .json'
-                columns: [name, state, version, restarts]
+                columns:
+                  - name
+                  - {name: state, show: status}
+                  - {name: started, show: age}
+                  - {name: memory, show: size}
+                  - restarts
                 filter: true
                 sort: name
-                highlight: {when: '.state != "running"', style: warn}
+                highlight: {when: '.state == "stopped"', style: muted}
             - widget: {type: keyvalue, from: 'services | .json[$selected]'}
         - size: "7"
           widget: {type: log, from: events}

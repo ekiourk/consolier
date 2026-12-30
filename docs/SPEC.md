@@ -71,6 +71,18 @@ tree, and row-aware `actions`.
   confirm}`. Pressing the key opens the procedure's form, prefilled from the
   selected row.
 
+A table column is the name of a field, or `{name, show}`, where `show` is one
+of:
+
+- `age`: a time, as how long ago it was: `12m`, `3d`, or `in 5d`. Takes RFC 3339
+  text or seconds since 1970; without a time zone, a time is taken as UTC.
+- `size`: a number of bytes: `1.4 GB`, where 1 GB is 1000 MB.
+- `status`: a word in the color of what it means, such as `Running`, `Pending`
+  or `failed`. Unknown words have no color.
+
+A value that does not fit is shown unchanged. Sorting uses the value itself, so
+`2h` comes before `1d`. The filter finds both the value and what is shown.
+
 `markdown` draws headings, lists, tables, code blocks, `code`, bold and links.
 As usual in Markdown, the lines of a paragraph are joined; use `text` to keep
 them as they are.
