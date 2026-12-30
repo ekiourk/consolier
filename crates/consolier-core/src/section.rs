@@ -11,9 +11,17 @@ use crate::secrets::Redactor;
 
 #[derive(Debug, Clone)]
 pub enum SectionEvent {
-    ProcedureStarted { index: usize, name: String },
+    ProcedureStarted {
+        index: usize,
+        name: String,
+    },
     Run(RunEvent),
-    ProcedureFinished { index: usize, verdict: Verdict },
+    ProcedureFinished {
+        index: usize,
+        verdict: Verdict,
+        /// See [`Report::reason`].
+        reason: Option<String>,
+    },
 }
 
 pub struct SectionOptions {
@@ -130,6 +138,7 @@ pub async fn run_section(
         send(SectionEvent::ProcedureFinished {
             index,
             verdict: report.verdict,
+            reason: report.reason().map(String::from),
         });
         reports.push(report);
     }

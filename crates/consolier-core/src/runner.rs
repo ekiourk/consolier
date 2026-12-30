@@ -20,7 +20,7 @@ pub enum Verdict {
 }
 
 impl Verdict {
-    fn severity(self) -> u8 {
+    pub(crate) fn severity(self) -> u8 {
         match self {
             Verdict::Skip => 0,
             Verdict::Ok => 1,

@@ -454,6 +454,8 @@ fn section_run_screen() {
         "Services".into(),
         vec!["restart-unit".into(), "journal-errors".into()],
     );
+    // As in the app, which draws before the first event.
+    render(80, 24, |f| screen.render(f));
     screen.on_event(SectionEvent::ProcedureStarted {
         index: 0,
         name: "restart-unit".into(),
@@ -461,6 +463,7 @@ fn section_run_screen() {
     screen.on_event(SectionEvent::ProcedureFinished {
         index: 0,
         verdict: Verdict::Skip,
+        reason: Some("destructive; run it explicitly".into()),
     });
     screen.on_event(SectionEvent::ProcedureStarted {
         index: 1,
@@ -473,6 +476,7 @@ fn section_run_screen() {
     screen.on_event(SectionEvent::ProcedureFinished {
         index: 1,
         verdict: Verdict::Ok,
+        reason: None,
     });
     screen.on_done(SectionReport {
         section: "Services".into(),
@@ -480,9 +484,32 @@ fn section_run_screen() {
         reports: vec![],
         duration: Duration::from_millis(1500),
     });
+    let shown = render(80, 24, |f| screen.render(f));
+    // Wrapped, not cut.
+    let reason = "restart-unit: SKIP — destructive; run it";
+    assert!(
+        shown.contains(reason) && shown.contains("│explicitly "),
+        "{shown}"
+    );
     insta::assert_snapshot!(
         "section_run_finished_80x24",
         render(80, 24, |f| screen.render(f))
+    );
+}
+
+#[test]
+fn reason_of_several_lines_before_the_first_drawing() {
+    let mut screen = SectionRunScreen::new("S".into(), vec!["p".into()]);
+    screen.on_event(SectionEvent::ProcedureFinished {
+        index: 0,
+        verdict: Verdict::Fail,
+        reason: Some("first\nsecond".into()),
+    });
+    let shown = render(80, 24, |f| screen.render(f));
+    assert!(shown.contains("output (2 lines)"), "{shown}");
+    assert!(
+        shown.contains("│p: FAIL — first ") && shown.contains("│second "),
+        "{shown}"
     );
 }
 

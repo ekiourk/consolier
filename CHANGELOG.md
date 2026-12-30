@@ -14,6 +14,8 @@
 
 ### New
 
+- **Running a whole section says why a procedure was skipped or failed**, in the
+  terminal interface and with `consolier run --section`.
 - **`consolier validate` warns about actions that never run**, as their key is
   `j`, `k`, `q` or `?`, is not a single character, or belongs to an earlier
   action of the same view.

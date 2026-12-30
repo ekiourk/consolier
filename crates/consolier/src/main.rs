@@ -675,7 +675,12 @@ async fn cmd_run_section(
                 }
                 SectionEvent::Run(RunEvent::Output { line, .. }) => println!("{line}"),
                 SectionEvent::Run(_) => {}
-                SectionEvent::ProcedureFinished { verdict, .. } => eprintln!("   {verdict}"),
+                SectionEvent::ProcedureFinished {
+                    verdict, reason, ..
+                } => match reason {
+                    Some(reason) => eprintln!("   {verdict} — {reason}"),
+                    None => eprintln!("   {verdict}"),
+                },
             }
         }
     });

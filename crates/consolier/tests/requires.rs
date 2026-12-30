@@ -133,3 +133,10 @@ fn reports_of_a_section_say_the_reason_once() {
     let (summary, _) = markdown.split_once("---\n\n").unwrap();
     assert_eq!(summary.matches("no-such-tool").count(), 1, "{summary}");
 }
+
+#[test]
+fn section_run_says_why_a_procedure_is_skipped() {
+    let output = Fixture::new("section", "{}", MISSING).consolier(&["run", "--section", "S"]);
+    let expected = format!("   SKIP — {NEEDS}\n");
+    assert!(text(&output).contains(&expected), "{}", text(&output));
+}

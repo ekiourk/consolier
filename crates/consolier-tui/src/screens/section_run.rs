@@ -15,6 +15,8 @@ pub struct SectionRunScreen {
     rows: Vec<(String, Option<Verdict>)>,
     current: Option<usize>,
     output: Vec<String>,
+    /// Of the output, when it was last drawn.
+    width: usize,
     scroll: Option<usize>,
     report: Option<SectionReport>,
     exported: Option<String>,
@@ -27,6 +29,7 @@ impl SectionRunScreen {
             rows: procedures.into_iter().map(|p| (p, None)).collect(),
             current: None,
             output: Vec::new(),
+            width: 0,
             scroll: None,
             report: None,
             exported: None,
@@ -38,9 +41,26 @@ impl SectionRunScreen {
             SectionEvent::ProcedureStarted { index, .. } => self.current = Some(index),
             SectionEvent::Run(RunEvent::Output { line, .. }) => self.output.push(line),
             SectionEvent::Run(_) => {}
-            SectionEvent::ProcedureFinished { index, verdict } => {
+            SectionEvent::ProcedureFinished {
+                index,
+                verdict,
+                reason,
+            } => {
                 if let Some(row) = self.rows.get_mut(index) {
                     row.1 = Some(verdict);
+                    // In the output, as there is little room next to the name.
+                    if let Some(reason) = reason {
+                        let text = format!("{}: {verdict} — {reason}", row.0);
+                        // Not drawn yet, so it is not known what fits.
+                        let width = if self.width == 0 {
+                            usize::MAX
+                        } else {
+                            self.width
+                        };
+                        let lines = text.lines().flat_map(|line| data::wrap(line, width));
+                        let lines = lines.map(|line| line.trim_start().to_string());
+                        self.output.extend(lines);
+                    }
                 }
             }
         }
@@ -136,6 +156,7 @@ impl SectionRunScreen {
         };
         frame.render_widget(List::new(items).block(Block::bordered().title(title)), left);
 
+        self.width = usize::from(right.width.saturating_sub(2));
         let visible = right.height.saturating_sub(2) as usize;
         let (start, end) = super::run::scroll_window(self.scroll, self.output.len(), visible);
         if let Some(s) = self.scroll.as_mut() {

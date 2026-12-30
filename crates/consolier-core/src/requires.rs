@@ -53,17 +53,17 @@ fn missing(
 }
 
 fn is_program(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|file| file.is_file() && is_executable(&file))
+    std::fs::metadata(path).is_ok_and(|file| file.is_file()) && is_executable(path)
 }
 
+/// For this user.
 #[cfg(unix)]
-fn is_executable(file: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    file.permissions().mode() & 0o111 != 0
+fn is_executable(path: &Path) -> bool {
+    nix::unistd::access(path, nix::unistd::AccessFlags::X_OK).is_ok()
 }
 
 #[cfg(not(unix))]
-fn is_executable(_file: &std::fs::Metadata) -> bool {
+fn is_executable(_path: &Path) -> bool {
     true
 }
 
@@ -138,6 +138,17 @@ mod tests {
             let expected = format!("the command {command:?}, which was not found");
             assert_eq!(machine.missing(&[command], &[], &[]), [expected]);
         }
+    }
+
+    #[test]
+    fn program_that_this_user_cannot_run_is_missing() {
+        let machine = Machine::new("denied");
+        // For others only. Nobody is refused to root, who may run the tests.
+        let tool = machine.0.join("bin/tool");
+        std::fs::set_permissions(&tool, PermissionsExt::from_mode(0o011)).unwrap();
+        let run = std::process::Command::new(&tool).output();
+        let denied = run.is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied);
+        assert_eq!(!machine.missing(&["tool"], &[], &[]).is_empty(), denied);
     }
 
     #[test]
