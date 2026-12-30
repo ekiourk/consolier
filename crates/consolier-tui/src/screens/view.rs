@@ -650,15 +650,7 @@ impl ViewScreen {
                     .enumerate()
                     .map(|(i, v)| (i as f64, *v))
                     .collect();
-                let (min, max) = series
-                    .iter()
-                    .fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
-                let (min, max) = if series.is_empty() {
-                    (0.0, 1.0)
-                } else {
-                    (min, max)
-                };
-                let pad = ((max - min) * 0.1).max(0.1);
+                let (bottom, top) = data::chart_range(&series);
                 let last = series.last().copied().unwrap_or(0.0);
                 let dataset = ratatui::widgets::Dataset::default()
                     .marker(ratatui::symbols::Marker::Braille)
@@ -672,8 +664,8 @@ impl ViewScreen {
                     )
                     .y_axis(
                         ratatui::widgets::Axis::default()
-                            .bounds([min - pad, max + pad])
-                            .labels([format!("{:.1}", min - pad), format!("{:.1}", max + pad)]),
+                            .bounds([bottom, top])
+                            .labels([format!("{bottom:.1}"), format!("{top:.1}")]),
                     )
                     .block(Block::bordered().title(format!(" {from} ({last:.2}) ")));
                 frame.render_widget(chart, area);
