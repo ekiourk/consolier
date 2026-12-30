@@ -1,6 +1,25 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-rc.4 (2026-12-30)
+
+Changes since 1.0.0-rc.3.
+
+### Before you upgrade
+
+- **View sources are fetched at the same time**, up to 8 at once, so a view is
+  ready much sooner and sources that hang no longer add up. `plugin` sources
+  are still fetched one after another. If a source relied on an earlier one
+  having run first, combine the two into one command.
+- **The `markdown` widget draws Markdown**: headings, lists, tables, code, bold
+  and links. It used to show the plain text. The lines of a paragraph are now
+  joined; use `text` to keep them as they are.
+- **Sorting a column that mixes numbers and text has a clear order**: numbers
+  first, then text, and empty cells after the numbers.
+
+A deck that uses `show` in table columns or `headless_only` is rejected by
+version 1.0.0-rc.3 and older.
+
+### New
 
 - **`consolier demo` opens a tour with made-up data**: every widget, input type
   and outcome. It changes nothing and needs no network. `consolier deck new
@@ -14,8 +33,26 @@
 - **Table columns can show ages, sizes and colored status**, with
   `{name: created, show: age}` in a view's `columns`. Sorting uses the real
   value. Plain column names work as before.
-- **Sorting a column that mixes numbers and text has a clear order**: numbers
-  first, then text, and empty cells after the numbers.
+- **The run screen shows a procedure's declared `output`** as tables, logs and
+  other panels when the run finishes. It used to be ignored, so `http`, `net`
+  and other steps that print nothing left the pane empty.
+- **Each step can be looked at on its own** with ←/→: what it printed, or its
+  result. A result is drawn by its shape, such as a table for SQL rows or a
+  list in an HTTP response, and so is JSON printed by a command. `r` shows the
+  raw output, with JSON in color. Branches of a tree can be folded with enter.
+  The step list also says what each step found and how long it took, such as
+  `HTTP 200 · 2ms`.
+- **`headless_only: true` leaves a procedure out of the TUI menu.** It is for
+  checks meant for CI or cron. The palette still lists it, and every kind of
+  run includes it. Version 1.0.0-rc.3 and older reject decks that use it.
+- **Linux builds of every pull request and of `master`** can be downloaded from
+  their CI run, to try a change before it is released. They are not signed, and
+  `--version` shows the commit.
+- `validate` warns about an `output` widget that cannot be shown there, such as
+  `chart`.
+
+### Better
+
 - **Table columns are as wide as their content needs**, so a long name is no
   longer cut while a short column has space to spare. A cell that is still cut
   ends in `…`.
@@ -26,36 +63,20 @@
 - **Kubernetes errors say what went wrong**, such as `Connection refused`. They
   used to stop at `client error (Connect)`. A refusal by the server, such as
   `pods "web" not found`, is no longer shown twice.
-- **Linux builds of every pull request and of `master`** can be downloaded from
-  their CI run, to try a change before it is released. They are not signed, and
-  `--version` shows the commit.
-- **The run screen shows a procedure's declared `output`** as tables, logs and
-  other panels when the run finishes. It used to be ignored, so `http`, `net`
-  and other steps that print nothing left the pane empty.
-- **Each step can be looked at on its own** with ←/→: what it printed, or its
-  result. A result is drawn by its shape, such as a table for SQL rows or a
-  list in an HTTP response, and so is JSON printed by a command. `r` shows the
-  raw output, with JSON in color. Branches of a tree can be folded with enter.
-  The step list also says what each step found and how long it took, such as
-  `HTTP 200 · 2ms`.
-- **The `markdown` widget draws Markdown**: headings, lists, tables, code, bold
-  and links. It used to show the plain text. The lines of a paragraph are now
-  joined; use `text` to keep them as they are.
-- `validate` warns about an `output` widget that cannot be shown there, such as
-  `chart`.
-- **`headless_only: true` leaves a procedure out of the TUI menu.** It is for
-  checks meant for CI or cron. The palette still lists it, and every kind of
-  run includes it. Version 1.0.0-rc.3 and older reject decks that use it.
 - **The palette scrolls.** It used to show only the first 12 matches, and
   moving further down selected entries that were not visible.
 - **Selected lines can be read in a light terminal.** They had a fixed dark
   background; now the terminal's own text and background colors are swapped.
 - **The help screen (`?`) wraps its text** to the width of the terminal. In a
   narrow one, the ends of long lines could not be read.
-- **View sources are fetched at the same time**, up to 8 at once, so a view is
-  ready much sooner and sources that hang no longer add up. `plugin` sources
-  are still fetched one after another. If a source relied on an earlier one
-  having run first, combine the two into one command.
+- **A chart no longer goes below zero** when none of its values do. It used to
+  show a scale from `-240`, for example, for a count that dropped to 6.
+
+### Known problem
+
+The tests sometimes stop without an error on the macOS machines of our CI. We
+have not found the cause. It has not been seen outside CI, but we have no Mac
+to try it on. If consolier hangs on yours, please open an issue.
 
 ## 1.0.0-rc.3 (2026-12-29)
 
