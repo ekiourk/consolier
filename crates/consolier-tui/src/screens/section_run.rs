@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use consolier_core::{RunEvent, SectionEvent, SectionReport, Verdict};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
@@ -14,12 +16,39 @@ pub struct SectionRunScreen {
     section: String,
     rows: Vec<(String, Option<Verdict>)>,
     current: Option<usize>,
-    output: Vec<String>,
-    /// Of the output, when it was last drawn.
-    width: usize,
+    output: Vec<Output>,
+    /// Lines of the output when it was last drawn.
+    lines: usize,
     scroll: Option<usize>,
     report: Option<SectionReport>,
     exported: Option<String>,
+}
+
+enum Output {
+    /// A line that a procedure printed.
+    Printed(String),
+    /// Why a procedure did not end OK.
+    Reason(String),
+}
+
+impl Output {
+    /// Its lines on the screen. A reason is wrapped, as it has to be readable.
+    fn lines(&self, width: usize) -> Vec<Cow<'_, str>> {
+        match self {
+            Output::Printed(line) => vec![Cow::Borrowed(line)],
+            Output::Reason(text) => {
+                let text = data::printable(text);
+                let lines = text.lines().flat_map(|line| {
+                    let pieces = data::wrap(line, width).into_iter().enumerate();
+                    pieces.map(|(i, piece)| match i {
+                        0 => piece,
+                        _ => piece.trim_start().to_string(),
+                    })
+                });
+                lines.map(Cow::Owned).collect()
+            }
+        }
+    }
 }
 
 impl SectionRunScreen {
@@ -29,7 +58,7 @@ impl SectionRunScreen {
             rows: procedures.into_iter().map(|p| (p, None)).collect(),
             current: None,
             output: Vec::new(),
-            width: 0,
+            lines: 0,
             scroll: None,
             report: None,
             exported: None,
@@ -39,7 +68,9 @@ impl SectionRunScreen {
     pub fn on_event(&mut self, ev: SectionEvent) {
         match ev {
             SectionEvent::ProcedureStarted { index, .. } => self.current = Some(index),
-            SectionEvent::Run(RunEvent::Output { line, .. }) => self.output.push(line),
+            SectionEvent::Run(RunEvent::Output { line, .. }) => {
+                self.output.push(Output::Printed(line))
+            }
             SectionEvent::Run(_) => {}
             SectionEvent::ProcedureFinished {
                 index,
@@ -51,15 +82,7 @@ impl SectionRunScreen {
                     // In the output, as there is little room next to the name.
                     if let Some(reason) = reason {
                         let text = format!("{}: {verdict} — {reason}", row.0);
-                        // Not drawn yet, so it is not known what fits.
-                        let width = if self.width == 0 {
-                            usize::MAX
-                        } else {
-                            self.width
-                        };
-                        let lines = text.lines().flat_map(|line| data::wrap(line, width));
-                        let lines = lines.map(|line| line.trim_start().to_string());
-                        self.output.extend(lines);
+                        self.output.push(Output::Reason(text));
                     }
                 }
             }
@@ -94,13 +117,13 @@ impl SectionRunScreen {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => Nav::Back,
             KeyCode::Up | KeyCode::Char('k') => {
-                let cur = self.scroll.unwrap_or(self.output.len());
+                let cur = self.scroll.unwrap_or(self.lines);
                 self.scroll = Some(cur.saturating_sub(1));
                 Nav::None
             }
             KeyCode::Down | KeyCode::Char('j') => {
-                let next = self.scroll.unwrap_or(self.output.len()) + 1;
-                self.scroll = (next < self.output.len()).then_some(next);
+                let next = self.scroll.unwrap_or(self.lines) + 1;
+                self.scroll = (next < self.lines).then_some(next);
                 Nav::None
             }
             KeyCode::End | KeyCode::Char('G') => {
@@ -156,16 +179,18 @@ impl SectionRunScreen {
         };
         frame.render_widget(List::new(items).block(Block::bordered().title(title)), left);
 
-        self.width = usize::from(right.width.saturating_sub(2));
+        let width = usize::from(right.width.saturating_sub(2)).max(1);
+        let output: Vec<Cow<str>> = self.output.iter().flat_map(|o| o.lines(width)).collect();
+        self.lines = output.len();
         let visible = right.height.saturating_sub(2) as usize;
-        let (start, end) = super::run::scroll_window(self.scroll, self.output.len(), visible);
+        let (start, end) = super::run::scroll_window(self.scroll, output.len(), visible);
         if let Some(s) = self.scroll.as_mut() {
             *s = end;
         }
-        let lines = self.output[start..end].join("\n");
+        let lines = output[start..end].join("\n");
         frame.render_widget(
             Paragraph::new(data::printable(&lines))
-                .block(Block::bordered().title(format!(" output ({} lines) ", self.output.len()))),
+                .block(Block::bordered().title(format!(" output ({} lines) ", output.len()))),
             right,
         );
 

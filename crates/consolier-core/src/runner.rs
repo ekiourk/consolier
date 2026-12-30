@@ -430,10 +430,11 @@ async fn run_step(
                     deadline,
                 )
                 .await;
-                verdict = verdict.combine(v);
-                if message.is_none() {
-                    message = m;
+                // The message explains the verdict, so it is from the same item.
+                if message.is_none() || v.severity() > verdict.severity() {
+                    message = m.or(message);
                 }
+                verdict = verdict.combine(v);
                 collected.push(r);
             }
             result = Value::Array(collected);
@@ -833,5 +834,42 @@ mod tests {
         let tool = std::env::current_exe().unwrap();
         let (report, _) = run_requiring(json!({"commands": [tool]})).await;
         assert_eq!(report.verdict, Verdict::Ok);
+    }
+
+    /// Fails for the item 1, and cannot run for the item 2.
+    struct PickyExec;
+
+    #[async_trait::async_trait]
+    impl Connector for PickyExec {
+        fn kind(&self) -> &'static str {
+            "exec"
+        }
+        async fn execute(&self, p: Value, _c: &CallCtx) -> Result<Value, ConnectorError> {
+            match p["cmd"][0].as_str() {
+                Some("1") => Ok(json!({"success": false, "error": "one is bad"})),
+                Some("2") => Err(ConnectorError::Failed("two is missing".into())),
+                _ => Ok(json!({"success": true})),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn message_of_a_loop_is_from_the_item_that_gave_the_verdict() {
+        let run = async |items: Value| {
+            let procedure = json!({
+                "name": "p",
+                "steps": [{"for_each": format!("{items}[]"), "exec": {"cmd": ["{{ item }}"]}}]
+            });
+            let procedure = serde_json::from_value(procedure).unwrap();
+            let exec = std::sync::Arc::new(PickyExec);
+            let report = run_with_connector(exec, procedure, json!({}), Redactor::default()).await;
+            (report.verdict, report.steps[0].message.clone().unwrap())
+        };
+        for items in [json!([0, 1, 2]), json!([2, 1])] {
+            let (verdict, message) = run(items).await;
+            assert_eq!(verdict, Verdict::Error);
+            assert!(message.contains("two is missing"), "{message}");
+        }
+        assert_eq!(run(json!([1, 0])).await.0, Verdict::Fail);
     }
 }

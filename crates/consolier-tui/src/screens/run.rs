@@ -236,6 +236,12 @@ impl RunScreen {
         if !self.panels.is_empty() {
             return Shown::Output;
         }
+        // Nothing ran, so all there is to show is why.
+        if report.verdict == Verdict::Skip
+            && let Some(skipped) = report.steps.first()
+        {
+            return Shown::Step(skipped.index);
+        }
         let with_result = report.steps.iter().rfind(|s| !s.result.is_null());
         match with_result {
             Some(step) if self.all_formatted() => Shown::Step(step.index),
