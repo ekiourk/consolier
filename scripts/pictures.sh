@@ -2,7 +2,8 @@
 # Makes the pictures in docs/images from the tapes in scripts/pictures.
 # Usage: scripts/pictures.sh [NAME...], such as orders; all of them without one.
 # Needs vhs (https://github.com/charmbracelet/vhs), Python 3 and the DejaVu Sans
-# Mono font. The machine and the cluster in the pictures are made up.
+# Mono font. The machine, the cluster and the website in the pictures
+# are made up.
 set -eu
 cd "$(dirname "$0")/.."
 command -v vhs >/dev/null || { echo "error: vhs is not installed" >&2; exit 1; }

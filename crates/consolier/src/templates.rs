@@ -32,3 +32,15 @@ pub const KUBERNETES: &[(&str, &str)] = &[
         include_str!("../../../decks/kubernetes/service.yaml"),
     ),
 ];
+
+/// The files of `decks/cloudflare`.
+pub const CLOUDFLARE: &[(&str, &str)] = &[
+    (
+        "deck.yaml",
+        include_str!("../../../decks/cloudflare/deck.yaml"),
+    ),
+    (
+        "website.yaml",
+        include_str!("../../../decks/cloudflare/website.yaml"),
+    ),
+];

@@ -1,0 +1,11 @@
+name: cloudflare
+doc: A website behind Cloudflare, with its traffic, its errors and its DNS records.
+spec_version: 0
+
+# Cloudflare's own command. Log in once with: cf auth login
+requires: {commands: [cf]}
+
+profiles:
+  defaults:
+    zone: my-zone-id # the id of your domain, from: cf zones list
+    account: "" # only if your login has several: the account id, from the same command

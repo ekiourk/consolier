@@ -63,6 +63,30 @@ consolier --deck shop
 
 [Its files](https://github.com/ekiourk/consolier/tree/master/decks/kubernetes)
 
+## A website behind Cloudflare
+
+![A website's requests and errors by hour, the pages that fail, and a red check:
+more than 1% of the last hour's requests ended in an
+error.](images/cloudflare.png)
+
+Whether a website is healthy, as Cloudflare sees it: requests and errors of the
+last day, and the pages that fail. `x` clears the cache after asking. A second
+view lists the DNS records.
+
+```sh
+consolier deck new edge --template cloudflare
+```
+
+It needs Cloudflare's `cf` command, and uses its login: run `cf auth login` once.
+Fill in the id of your domain in `edge/deck.yaml`; `cf zones list` shows it. If
+your login has several accounts, fill in the account too. Then open it.
+
+```sh
+consolier --deck edge
+```
+
+[Its files](https://github.com/ekiourk/consolier/tree/master/decks/cloudflare)
+
 ## A Linux machine
 
 ![A table of systemd units with a failed backup, its details, and the journal that

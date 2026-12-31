@@ -11,6 +11,9 @@
 
 ### New
 
+- **A deck for a website behind Cloudflare**: `consolier deck new edge --template
+  cloudflare`. It shows the traffic, the errors and the DNS records, and has a key
+  that clears the cache after asking. It uses Cloudflare's `cf` command and your login.
 - **`consolier validate` warns about settings that have no effect yet**:
   `keymap`, `theme.base`, `icon`, `capture`, `parallel`, `pty`, `follow`, and the
   `kubernetes` operation `watch`. Decks with them still open and run.
@@ -19,6 +22,9 @@
 
 ### Fixed
 
+- **A command that fails says why.** The error of `exec` has the last line that
+  the command wrote to its error output, not only its exit code. In a view, that
+  was all there was to see.
 - **`ctrl+p` cancels an open question.** It stayed open under the palette, and a
   later key could answer it.
 

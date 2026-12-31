@@ -214,3 +214,22 @@ async fn command_stays_in_our_process_group() {
     let out = exec(json!({"cmd": ["sh", "-c", "ps -o pgid= -p $$"]})).await;
     assert_eq!(out["stdout"].as_str().unwrap().trim(), ours.trim());
 }
+
+/// The error of a shell command that ends with 3.
+async fn error_of(script: &str) -> String {
+    let script = format!("{script}; exit 3");
+    let out = exec(json!({"cmd": ["sh", "-c", script]})).await;
+    out["error"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn error_says_what_the_command_said_last() {
+    let error = error_of(r"printf 'Traceback:\n  line 1\nno such zone\n\n' >&2").await;
+    assert_eq!(error, r#""sh" exited with 3: no such zone"#);
+}
+
+#[tokio::test]
+async fn error_of_a_silent_command_is_its_exit_code() {
+    let error = error_of("echo only output; echo '  ' >&2").await;
+    assert_eq!(error, r#""sh" exited with 3"#);
+}

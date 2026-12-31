@@ -91,6 +91,18 @@ Fill in the three settings at the top of `shop/deck.yaml` first: the context,
 the namespace, and the label that your pods and deployments share. Then run
 `consolier --deck shop`.
 
+## A deck for a website behind Cloudflare
+
+```sh
+consolier deck new edge --template cloudflare
+```
+
+The requests and errors of the last day, the pages that fail, and the DNS
+records. `x` clears the cache after asking. It needs Cloudflare's `cf` command
+and uses its login, so run `cf auth login` once. Fill in the id of your domain in
+`edge/deck.yaml` first; `cf zones list` shows it. If your login has several
+accounts, fill in the account too.
+
 ## Point it at your own systems
 
 Declare connections in `deck.yaml` and call them from steps:

@@ -1,0 +1,127 @@
+section: Website
+doc: How the website is doing, as Cloudflare sees it.
+
+views:
+  - name: Website
+    doc: "Traffic and errors of the last day. x clears the cache."
+    # Each cf command takes a second or two.
+    refresh: 1m
+    sources:
+      zone:
+        exec: {cmd: [cf, zones, get, --zone, "{{ profile.zone }}"]}
+        transform: |
+          .json | {name, status, paused, dev_mode: (.development_mode > 0), plan: .plan.name}
+      # In these three, cf ignores --zone and would count the whole account.
+      # Cloudflare counts a part of the requests of a busy website, and count()
+      # makes up for that. "eyeball" is a visitor, and not Cloudflare itself.
+      last_hour:
+        exec:
+          cmd:
+            - cf
+            - sql
+            - query
+            - >-
+              SELECT count() AS requests, countIf(edgeResponseStatus >= 500) AS errors
+              FROM events.httpRequests
+              WHERE timestamp > NOW() - INTERVAL '1' HOUR AND requestSource = 'eyeball'
+              FORMAT JSON
+            - --scope-zone
+            - "{{ profile.zone }}"
+          env: &account {CLOUDFLARE_ACCOUNT_ID: "{{ profile.account or env.CLOUDFLARE_ACCOUNT_ID }}"}
+        transform: '.json.data[0] | map_values(tonumber)'
+      traffic:
+        exec:
+          cmd:
+            - cf
+            - sql
+            - query
+            - >-
+              SELECT toStartOfHour(timestamp) AS hour, count() AS requests,
+              countIf(edgeResponseStatus >= 500) AS errors,
+              countIf(originResponseStatus = 0) AS without_origin,
+              SUM(edgeResponseBytes) AS bytes
+              FROM events.httpRequests
+              WHERE timestamp > NOW() - INTERVAL '24' HOUR AND requestSource = 'eyeball'
+              GROUP BY hour ORDER BY hour DESC LIMIT 25
+              FORMAT JSON
+            - --scope-zone
+            - "{{ profile.zone }}"
+          env: *account
+        transform: |
+          [.json.data[] | {
+            hour: (.hour | sub(" "; "T") + "Z"),
+            requests: (.requests | tonumber),
+            errors: (.errors | tonumber),
+            without_origin: (.without_origin | tonumber),
+            size: (.bytes | tonumber)
+          }]
+      failed:
+        exec:
+          cmd:
+            - cf
+            - sql
+            - query
+            - >-
+              SELECT clientRequestPath AS path, edgeResponseStatus AS status, count() AS requests,
+              countIf(edgeResponseStatus >= 500) AS server_errors
+              FROM events.httpRequests
+              WHERE timestamp > NOW() - INTERVAL '24' HOUR AND requestSource = 'eyeball'
+              AND edgeResponseStatus >= 400
+              GROUP BY path, status ORDER BY server_errors DESC, requests DESC LIMIT 20
+              FORMAT JSON
+            - --scope-zone
+            - "{{ profile.zone }}"
+          env: *account
+        transform: '[.json.data[] | {status: (.status | tonumber), path, requests: (.requests | tonumber)}]'
+    layout:
+      direction: vertical
+      children:
+        - size: "3"
+          direction: horizontal
+          children:
+            - widget: {type: status, label: domain is active, assert: '.zone.status == "active" and (.zone.paused | not)'}
+            - widget: {type: status, label: under 1% errors in the last hour, assert: '.last_hour | .errors == 0 or .errors * 100 < .requests'}
+            - widget: {type: text, from: 'last_hour | "\(.requests) requests in the last hour"'}
+        - direction: horizontal
+          children:
+            # One row per hour with visitors. Without origin: answered by
+            # Cloudflare alone, from its cache or as a redirect or a refusal.
+            - size: "55%"
+              widget:
+                type: table
+                from: traffic
+                columns: [{name: hour, show: age}, requests, errors, without_origin, {name: size, show: size}]
+                highlight: {when: '.errors > 0', style: fail}
+            - direction: vertical
+              children:
+                - widget:
+                    type: table
+                    from: failed
+                    columns: [status, requests, path]
+                    highlight: {when: '.status >= 500', style: fail}
+                - size: "7"
+                  widget: {type: keyvalue, from: zone}
+    actions:
+      - {key: x, run: clear-cache}
+
+  - name: DNS
+    doc: Every DNS record of the domain. Not proxied means that visitors reach the server directly.
+    refresh: 5m
+    sources:
+      dns:
+        # cf stops at 100 records if it is not told otherwise.
+        exec: {cmd: [cf, dns, records, list, --zone, "{{ profile.zone }}", --per-page, "50000"]}
+        transform: '[.json[] | {type, name, content, proxied}]'
+    layout:
+      widget: {type: table, from: dns, columns: [type, name, content, proxied], filter: true}
+
+procedures:
+  - name: clear-cache
+    doc: |
+      Clears everything that Cloudflare has cached of the website. Until it is
+      cached again, every visitor is served by your own server.
+    destructive: true
+    steps:
+      - id: clear
+        exec: {cmd: [cf, cache, purge, --zone, "{{ profile.zone }}", --body, '{"purge_everything": true}', --force]}
+        timeout: 30s
