@@ -26,7 +26,7 @@ empty.
 **Run** shows the steps on the left, each with its verdict, what it found (such
 as `HTTP 200` or `exit 0`) and how long it took. Output streams in on the
 right. When the run finishes, the right side shows the procedure's declared
-output, or the step that failed. ←/→ goes through the steps: each shows what it
+output, or the step that failed, or why the procedure was skipped. ←/→ goes through the steps: each shows what it
 printed, or its result if it printed nothing or only JSON. A result is drawn by
 its shape: a list of objects as a table, a flat object as key/value pairs,
 anything nested as a tree, where enter folds and unfolds the selected branch.
@@ -35,7 +35,8 @@ output. `o` switches between the declared output and everything that was
 printed. esc cancels a running procedure.
 
 **Run-all**: `a` on a section runs everything in it sequentially. It never
-aborts on failure and skips destructive procedures; `e` exports the report.
+aborts on failure and skips destructive procedures. Below each procedure that
+did not end OK is the reason. `e` exports the report.
 
 ## Global keys
 
@@ -110,7 +111,8 @@ The log file (`consolier doctor` shows where) persists across sessions.
 ## Forms in one breath
 
 Type to edit, `↑↓`/tab between fields, ←/→ toggles booleans and cycles
-choices, enter runs, esc backs out. Destructive procedures ask once more.
+choices, enter runs, esc backs out. Destructive procedures ask once more, and so
+do the actions of a view that are marked `confirm`.
 
 ## When something looks wrong
 
@@ -118,3 +120,6 @@ A red panel where data should be is the data source's own error, and it
 names the command or endpoint that failed. An empty pane with a normal
 border means the call succeeded and there is simply nothing to show. F12 has
 the full story.
+
+If a deck does not open, or its procedures are skipped, `consolier doctor --deck
+DIR` lists all that they need and this machine does not have.

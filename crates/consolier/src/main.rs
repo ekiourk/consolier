@@ -108,7 +108,7 @@ enum DeckCmd {
     New {
         /// Directory to create (its basename becomes the deck name).
         name: PathBuf,
-        /// `starter` (minimal), `demo` (the tour that `consolier demo` opens)
+        /// `starter` (minimal), `demo` (the tour that `consolier demo` opens),
         /// `linux-host` (the full dogfood deck) or `kubernetes` (one service in
         /// a cluster).
         #[arg(long, default_value = "starter")]
