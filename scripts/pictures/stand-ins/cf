@@ -1,0 +1,35 @@
+#!/bin/sh
+# Answers for a made-up website, for the picture of the cloudflare deck.
+case "$*" in
+"zones get "*)
+    echo '{"name":"shop.example","status":"active","paused":false,"development_mode":0,"plan":{"name":"Pro"}}' ;;
+"dns records list "*) cat <<'END'
+[{"type":"A","name":"shop.example","content":"192.0.2.10","proxied":true},
+{"type":"CNAME","name":"www.shop.example","content":"shop.example","proxied":true},
+{"type":"A","name":"api.shop.example","content":"192.0.2.11","proxied":true},
+{"type":"MX","name":"shop.example","content":"mail.example.net","proxied":false},
+{"type":"TXT","name":"shop.example","content":"v=spf1 include:mail.example.net -all","proxied":false}]
+END
+    ;;
+"sql query "*"GROUP BY hour"*)
+    now=$(date +%s)
+    row=
+    set -- 9120:412 9874:63 9415:0 8840:0 7903:2 6120:0 4410:0 2985:0 1820:0 1204:0 990:0 1105:0
+    for hour in "$@"; do
+        requests=${hour%:*}
+        row="$row{\"hour\":\"$(date -u -d "@$now" '+%Y-%m-%d %H:00:00')\",\"requests\":\"$requests\",\"errors\":\"${hour#*:}\",\"without_origin\":\"$((requests * 7 / 10))\",\"bytes\":\"$((requests * 48211))\"},"
+        now=$((now - 3600))
+    done
+    echo "{\"data\":[${row%,}]}" ;;
+"sql query "*"GROUP BY path"*) cat <<'END'
+{"data":[{"path":"/checkout","status":"502","requests":"398"},
+{"path":"/wp-login.php","status":"404","requests":"211"},
+{"path":"/api/cart","status":"504","requests":"77"},
+{"path":"/.env","status":"403","requests":"64"},
+{"path":"/old-sale","status":"404","requests":"18"},
+{"path":"/api/stock","status":"500","requests":"2"}]}
+END
+    ;;
+"sql query "*) echo '{"data":[{"requests":"9640","errors":"431"}]}' ;;
+*) echo "not in the picture: cf $*" >&2; exit 1 ;;
+esac

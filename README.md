@@ -116,4 +116,4 @@ inside the app (press `?` twice), and as the generated man page. Start with
 [CHANGELOG.md](CHANGELOG.md) lists what changed and what to do when upgrading.
 The [Gallery](docs/GALLERY.md) shows the decks in [`decks/`](decks), which you can
 open or copy: the story above, a tour of every widget, a service in Kubernetes,
-and a Linux machine.
+a website behind Cloudflare, and a Linux machine.
