@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (2026-12-31)
+
+This is newer than 1.0.0-rc.6, although its number is lower. The release
+candidates promised a 1.0 too early: decks may still have to change. Until 1.0,
+a version such as 0.9.1 only fixes, and one such as 0.10.0 may change how decks
+work and says so here.
+
+Changes since 1.0.0-rc.6.
 
 ### Before you upgrade
 
@@ -27,6 +34,12 @@
   was all there was to see.
 - **`ctrl+p` cancels an open question.** It stayed open under the palette, and a
   later key could answer it.
+
+### Known problem
+
+The tests sometimes stop without an error on the macOS machines of our CI. We
+have not found the cause. It has not been seen outside CI, but we have no Mac
+to try it on. If consolier hangs on yours, please open an issue.
 
 ## 1.0.0-rc.6 (2026-12-30)
 

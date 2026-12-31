@@ -91,7 +91,8 @@ A directory of YAML — a **deck** — becomes a full TUI: a menu tree of live v
 parameterised procedures that talk to running systems through built-in connectors
 (exec, net, http, kubernetes, sql, grpc) and plugins. There is no lock-in to any platform.
 
-Status: release candidate — spec, engine, TUI, six connectors
+Status: ready to use, but decks may still have to change before 1.0. The
+[changelog](CHANGELOG.md) says when. It has six connectors
 (exec/net/http/sql/kubernetes/grpc), secret redaction, section runs with
 JUnit export, and a plugin system (any language) with a signed registry.
 
