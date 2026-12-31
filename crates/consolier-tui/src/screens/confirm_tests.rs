@@ -2,7 +2,7 @@
 
 use consolier_core::{Redactor, Registry};
 use consolier_spec::{Deck, LoadedSection};
-use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use serde_json::{Value, json};
 
 use super::snapshot_tests::render;
@@ -90,6 +90,23 @@ async fn answering_no_runs_nothing() {
     let mut app = view(json!(true), with_a_param());
     let keys = [X, KeyCode::Enter, N];
     assert_eq!(after(&mut app, &keys), ["form", "question", "form"]);
+}
+
+#[tokio::test]
+async fn enter_does_not_answer_yes() {
+    // It is what submits the form, so it may come twice.
+    let mut app = view(json!(true), with_a_param());
+    let keys = [X, KeyCode::Enter, KeyCode::Enter];
+    assert_eq!(after(&mut app, &keys), ["form", "question", "form"]);
+}
+
+#[tokio::test]
+async fn opening_the_palette_does_not_leave_the_question_open() {
+    let mut app = view(json!(true), json!({}));
+    assert_eq!(after(&mut app, &[X]), ["question"]);
+    app.on_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    assert!(app.confirm.is_none() && app.palette.is_none());
+    assert_eq!(after(&mut app, &[Y]), ["view"]);
 }
 
 #[tokio::test]
