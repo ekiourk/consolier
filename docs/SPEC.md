@@ -69,12 +69,13 @@ tree, and row-aware `actions`.
   `tabs` (`[{name, layout}]`).
 - actions: `{key, run: procedure-name, params: {k: "{{ row.field }}"},
   confirm, doc}`. Pressing the key opens the procedure's form, prefilled from the
-  selected row. With `confirm: true` it asks before the procedure runs; a
-  `destructive` procedure always asks. The key is one character, and each action of a view needs its
-  own. `j`, `k`, `q` and `?` always do what they do in every view, so
-  `consolier validate` warns about an action on one of them. An action may take
-  `r`, `/`, `s` or `S`. The `?` window shows the first line of `doc`, or of the
-  procedure's `doc` without one.
+  selected row. With `confirm: true` it asks before the procedure runs. That is
+  only for this action: the menu, the palette and run-all do not ask. If a
+  procedure must always ask, mark it `destructive`. The key is one character, and
+  each action of a view needs its own. `j`, `k`, `q` and `?` always do what they do
+  in every view, so `consolier validate` warns about an action on one of them. An
+  action may take `r`, `/`, `s` or `S`. The `?` window shows the first line of
+  `doc`, or of the procedure's `doc` without one.
 
 A table column is the name of a field, or `{name, show}`, where `show` is one
 of:

@@ -602,6 +602,13 @@ impl App {
             }
             return;
         }
+        // Only `y` runs it. Enter may come twice from the form before.
+        if let Some(confirm) = self.confirm.take() {
+            if matches!(key.code, KeyCode::Char('y' | 'Y')) {
+                self.run_now(&confirm.procedure, confirm.params);
+            }
+            return;
+        }
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('p') {
             self.palette = Some(Palette {
                 input: String::new(),
@@ -609,16 +616,6 @@ impl App {
             });
             return;
         }
-        if let Some(confirm) = self.confirm.take() {
-            match key.code {
-                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
-                    self.run_now(&confirm.procedure, confirm.params);
-                }
-                _ => {}
-            }
-            return;
-        }
-
         // Screen-local handling; screens return a Nav describing what to do next.
         let nav = match self.screens.last_mut() {
             Some(Screen::Home(s)) => s.on_key(key),

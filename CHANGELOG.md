@@ -6,6 +6,8 @@
 
 - **`confirm: true` on a view's action asks before its procedure runs.** It was
   ignored: only a `destructive` procedure asked, and it still always does.
+- **Only `y` answers yes to that question.** Enter did too, although the question
+  says that any other key cancels, so a second enter in a form could run it.
 
 ### New
 
@@ -14,6 +16,11 @@
   `kubernetes` operation `watch`. Decks with them still open and run.
 - **`consolier doctor` lists what this machine misses** of what the deck and its
   procedures require, so that you can install it all at once.
+
+### Fixed
+
+- **`ctrl+p` cancels an open question.** It stayed open under the palette, and a
+  later key could answer it.
 
 ## 1.0.0-rc.6 (2026-12-30)
 
