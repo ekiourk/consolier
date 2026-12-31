@@ -53,10 +53,12 @@ consolier --deck mydeck            # the TUI
 
 In the TUI: `↑↓`/`jk` move, `enter` opens, `ctrl+p` jumps anywhere,
 `a` runs a whole section, `q` quits. On a view: `r` refreshes, `/` filters
-tables, `s`/`S` sorts, and the bottom bar lists the action keys.
+tables, `s`/`S` sorts, and the bottom bar lists the action keys. `?` explains
+all the keys and signs of a screen.
 
 The same deck runs headless, with CI-ready exit codes (0 OK/WARN, 1 FAIL,
-2 ERROR, 3 if everything was skipped):
+2 ERROR, 3 if everything was skipped, 64 if nothing could run, such as when the
+deck has an error or needs something this machine does not have):
 
 ```sh
 consolier run ping --deck mydeck --param host=example.com
@@ -69,6 +71,10 @@ consolier run --section Welcome --deck mydeck --junit report.xml
 dogfood deck: systemd units with restart/stop/log actions, disks, network
 checks (dns/tcp/tls expiry), pending updates, journal. All of it comes from
 YAML you can read in ten minutes and edit in one.
+
+`consolier doctor --deck host` lists the commands and variables that the deck
+needs and your machine does not have, such as `smartctl` for the health of the
+disks. Procedures that need them are skipped, and the rest works.
 
 ## A deck for a service in Kubernetes
 
