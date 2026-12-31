@@ -6,7 +6,7 @@ views:
     sources:
       journal: {exec: {cmd: ["journalctl", "-n", "200", "--no-pager"]}}
     layout:
-      widget: {type: log, from: journal, follow: true}
+      widget: {type: log, from: journal}
 procedures:
   - name: journal-for-unit
     doc: The last 500 journal entries for one systemd unit.

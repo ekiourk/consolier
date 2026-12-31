@@ -107,7 +107,7 @@ impl HomeScreen {
             Key::new(
                 "a",
                 "a run-all section",
-                "Run every procedure of this section, except those that ask first",
+                "Run every procedure of this section, except destructive ones",
             ),
             Key::new("/ p", "/ palette", "Jump to any view or procedure"),
             Key::new("esc q", "q quit", "Quit"),
@@ -130,6 +130,7 @@ impl HomeScreen {
                 Some(Entry::Procedure { name, .. }) => Nav::OpenForm {
                     procedure: name.clone(),
                     prefill: Default::default(),
+                    confirm: false,
                 },
                 _ => Nav::None,
             },

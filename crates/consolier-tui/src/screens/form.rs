@@ -55,6 +55,8 @@ pub struct FormScreen {
     /// Display-only masking: field values stay raw for submission, but a
     /// choice whose value is a known secret is shown masked.
     redact: Redactor,
+    /// Ask before running, even if the procedure is not destructive.
+    confirm: bool,
     /// Those of the last drawing.
     pub links: Links,
 }
@@ -71,6 +73,7 @@ impl FormScreen {
         procedure: Procedure,
         prefill: &IndexMap<String, String>,
         redact: &Redactor,
+        confirm: bool,
     ) -> Self {
         let fields = procedure
             .params
@@ -101,6 +104,7 @@ impl FormScreen {
             state,
             error: None,
             redact: redact.clone(),
+            confirm,
             links: Links::default(),
         }
     }
@@ -188,6 +192,7 @@ impl FormScreen {
                     return Nav::Run {
                         procedure: self.procedure.name.clone(),
                         params,
+                        confirm: self.confirm,
                     };
                 }
                 self.error = Some("fill the required fields first (just type)".into());

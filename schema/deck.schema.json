@@ -31,7 +31,7 @@
       }
     },
     "keymap": {
-      "description": "Global keybinding overrides: action name -> key.",
+      "description": "No effect yet. Global keybinding overrides: action name -> key.",
       "type": "object",
       "additionalProperties": {
         "type": "string"
@@ -253,7 +253,7 @@
       "type": "object",
       "properties": {
         "base": {
-          "description": "`dark` or `light`.",
+          "description": "No effect yet. `dark` or `light`.",
           "type": [
             "string",
             "null"

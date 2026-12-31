@@ -364,6 +364,7 @@ fn form_screen() {
         find_procedure(&deck, "restart-unit"),
         &prefill,
         &Redactor::default(),
+        false,
     );
     insta::assert_snapshot!(
         "form_restart_unit_80x24",
@@ -587,7 +588,7 @@ procedures:
     )
     .unwrap();
     let procedure = section.procedures[0].clone();
-    let mut screen = FormScreen::new(procedure, &IndexMap::new(), &Redactor::default());
+    let mut screen = FormScreen::new(procedure, &IndexMap::new(), &Redactor::default(), false);
     insta::assert_snapshot!(
         "form_choices_loading_80x24",
         render(80, 24, |f| screen.render(f))
@@ -619,6 +620,7 @@ procedures:
         section.procedures[0].clone(),
         &IndexMap::new(),
         &Redactor::default(),
+        false,
     );
     screen.set_choices("unit", Err("boom".into()));
     insta::assert_snapshot!(
@@ -644,6 +646,7 @@ fn form_displays_redacted_choice_but_submits_the_raw_value() {
         procedure,
         &IndexMap::new(),
         &Redactor::new(vec!["production".to_string()]),
+        false,
     );
     // An empty field adopts the first option — the secret one.
     screen.set_choices("stage", Ok(vec!["production".into(), "staging".into()]));
@@ -698,7 +701,7 @@ async fn paramless_procedure_skips_the_form() {
     );
 
     // No params -> straight to the run screen, no empty form in between.
-    app.open_form("journal-errors", &Default::default());
+    app.open_form("journal-errors", &Default::default(), false);
     assert!(
         matches!(app.screens.last(), Some(Screen::Run(..))),
         "expected Run screen"
@@ -706,7 +709,7 @@ async fn paramless_procedure_skips_the_form() {
 
     // Params -> the form, as before.
     app.screens.truncate(1);
-    app.open_form("restart-unit", &Default::default());
+    app.open_form("restart-unit", &Default::default(), false);
     assert!(
         matches!(app.screens.last(), Some(Screen::Form(_))),
         "expected Form screen"
@@ -908,7 +911,7 @@ fn question_mark_opens_help_except_while_typing() {
     );
 
     // In a form, `?` is a typed character, not the help key.
-    app.open_form("restart-unit", &Default::default());
+    app.open_form("restart-unit", &Default::default(), false);
     app.on_key(KeyEvent::from(KeyCode::Char('?')));
     assert!(
         matches!(app.screens.last(), Some(Screen::Form(_))) && app.keys_window.is_none(),

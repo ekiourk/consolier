@@ -3,7 +3,9 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::load::Deck;
-use crate::model::{Action, LayoutNode, ParamType, Procedure, Step, View, Widget};
+use crate::model::{
+    Action, ExecCall, K8sOp, KubernetesCall, LayoutNode, ParamType, Procedure, Step, View, Widget,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -46,10 +48,37 @@ impl std::fmt::Display for Diagnostic {
     }
 }
 
+/// Warns about a setting that is accepted, but that nothing reads.
+fn no_effect(setting: &str, is_set: bool, ctx: &str, diags: &mut Vec<Diagnostic>) {
+    if is_set {
+        let message = format!("`{setting}` has no effect yet");
+        diags.push(Diagnostic::warning(ctx, message));
+    }
+}
+
+fn no_effect_in_call(
+    exec: Option<&ExecCall>,
+    kubernetes: Option<&KubernetesCall>,
+    ctx: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    no_effect("pty", exec.is_some_and(|c| c.pty), ctx, diags);
+    no_effect("follow", kubernetes.is_some_and(|c| c.follow), ctx, diags);
+    if kubernetes.is_some_and(|c| c.op == K8sOp::Watch) {
+        let message = "`op: watch` does not work yet: it always fails";
+        diags.push(Diagnostic::warning(ctx, message));
+    }
+}
+
 /// Structural and referential checks. Expression checks (jq, templates) live in
 /// `consolier-expr`; run both.
 pub fn validate(deck: &Deck) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
+
+    let base = deck.meta.theme.as_ref().and_then(|t| t.base.as_ref());
+    let has_keymap = !deck.meta.keymap.is_empty();
+    no_effect("keymap", has_keymap, "deck.yaml", &mut diags);
+    no_effect("theme.base", base.is_some(), "deck.yaml", &mut diags);
 
     // Unique section paths.
     let mut section_paths = HashSet::new();
@@ -78,6 +107,7 @@ pub fn validate(deck: &Deck) -> Vec<Diagnostic> {
 
     for ls in &deck.sections {
         let file = ls.file.display().to_string();
+        no_effect("icon", ls.section.icon.is_some(), &file, &mut diags);
 
         let mut view_names = HashSet::new();
         for v in &ls.section.views {
@@ -138,6 +168,8 @@ fn validate_view(
             &format!("{ctx}: source {name}"),
             diags,
         );
+        let ctx = format!("{ctx}: source {name}");
+        no_effect_in_call(call.exec.as_ref(), call.kubernetes.as_ref(), &ctx, diags);
     }
 
     let source_names: HashSet<&str> = view.sources.keys().map(String::as_str).collect();
@@ -202,6 +234,8 @@ fn validate_layout(
         for from in widget_from_exprs(w) {
             check_from(from, sources, "source", ctx, diags);
         }
+        let follows = matches!(w, Widget::Log { follow: true, .. });
+        no_effect("follow", follows, ctx, diags);
         if let Widget::Tabs { tabs } = w {
             for t in tabs {
                 validate_layout(&t.layout, sources, &format!("{ctx}: tab {}", t.name), diags);
@@ -326,6 +360,8 @@ fn validate_procedure(deck: &Deck, p: &Procedure, ctx: &str, diags: &mut Vec<Dia
                 &format!("{ctx}: param {}", param.name),
                 diags,
             );
+            let ctx = format!("{ctx}: param {}", param.name);
+            no_effect_in_call(call.exec.as_ref(), call.kubernetes.as_ref(), &ctx, diags);
         }
         use crate::model::ParamType::{Choice, Multichoice};
         if matches!(param.kind, Choice | Multichoice)
@@ -401,6 +437,9 @@ fn validate_step(deck: &Deck, step: &Step, ctx: &str, diags: &mut Vec<Diagnostic
         diags.push(Diagnostic::error(ctx, "`until` requires a connector call"));
     }
     check_conn_ref(deck, step.conn_ref(), ctx, diags);
+    no_effect_in_call(step.exec.as_ref(), step.kubernetes.as_ref(), ctx, diags);
+    no_effect("capture", !step.capture, ctx, diags);
+    no_effect("parallel", step.parallel.is_some(), ctx, diags);
 }
 
 fn check_conn_ref(deck: &Deck, conn: Option<&str>, ctx: &str, diags: &mut Vec<Diagnostic>) {
@@ -516,6 +555,72 @@ mod tests {
     fn action_on_a_key_it_can_have_is_accepted() {
         let keys = ["x", "X", "r", "/", "s", "S", "1", "é", " "];
         assert_eq!(action_diagnostics(&keys), [""; 0]);
+    }
+
+    /// Of a deck that has every setting without an effect, set to these.
+    fn unused_diagnostics(on: bool) -> Vec<String> {
+        let op = if on { "watch" } else { "logs" };
+        let exec = json!({"cmd": ["true"], "pty": on});
+        let section = json!({
+            "section": "S",
+            "icon": on.then_some("x"),
+            "views": [{
+                "name": "V",
+                "sources": {"a": {"exec": exec}, "b": {"kubernetes": {"op": op, "follow": on}}},
+                "layout": {"widget": {"type": "tabs", "tabs": [
+                    {"name": "T", "layout": {"widget": {"type": "log", "from": "a", "follow": on}}},
+                ]}},
+            }],
+            "procedures": [{
+                "name": "p1",
+                "doc": "d",
+                "params": [{"name": "n", "doc": "d", "choices_from": {"exec": exec}}],
+                "steps": [{
+                    "id": "s",
+                    "for_each": "1, 2",
+                    "exec": exec,
+                    "capture": !on,
+                    "parallel": on.then_some(3),
+                }],
+            }],
+        });
+        let meta = json!({
+            "name": "t",
+            "keymap": if on { json!({"quit": "x"}) } else { json!({}) },
+            "theme": {"base": on.then_some("light"), "palette": {"ok": "green"}},
+        });
+        let deck = Deck {
+            root: "/dev/null".into(),
+            meta: serde_json::from_value(meta).unwrap(),
+            sections: vec![LoadedSection {
+                file: "test.yaml".into(),
+                section: serde_json::from_value(section).unwrap(),
+            }],
+        };
+        validate(&deck).iter().map(Diagnostic::to_string).collect()
+    }
+
+    #[test]
+    fn setting_without_an_effect_is_a_warning() {
+        let expected = [
+            "warning: deck.yaml: `keymap` has no effect yet",
+            "warning: deck.yaml: `theme.base` has no effect yet",
+            "warning: test.yaml: `icon` has no effect yet",
+            "warning: test.yaml: view V: source a: `pty` has no effect yet",
+            "warning: test.yaml: view V: source b: `follow` has no effect yet",
+            "warning: test.yaml: view V: source b: `op: watch` does not work yet: it always fails",
+            "warning: test.yaml: view V: tab T: `follow` has no effect yet",
+            "warning: test.yaml: procedure p1: param n: `pty` has no effect yet",
+            "warning: test.yaml: procedure p1: step s: `pty` has no effect yet",
+            "warning: test.yaml: procedure p1: step s: `capture` has no effect yet",
+            "warning: test.yaml: procedure p1: step s: `parallel` has no effect yet",
+        ];
+        assert_eq!(unused_diagnostics(true), expected);
+    }
+
+    #[test]
+    fn setting_that_asks_for_what_happens_anyway_is_accepted() {
+        assert_eq!(unused_diagnostics(false), [""; 0]);
     }
 
     #[test]
