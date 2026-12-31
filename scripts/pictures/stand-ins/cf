@@ -23,11 +23,11 @@ END
     echo "{\"data\":[${row%,}]}" ;;
 "sql query "*"GROUP BY path"*) cat <<'END'
 {"data":[{"path":"/checkout","status":"502","requests":"398"},
-{"path":"/wp-login.php","status":"404","requests":"211"},
 {"path":"/api/cart","status":"504","requests":"77"},
+{"path":"/api/stock","status":"500","requests":"2"},
+{"path":"/wp-login.php","status":"404","requests":"211"},
 {"path":"/.env","status":"403","requests":"64"},
-{"path":"/old-sale","status":"404","requests":"18"},
-{"path":"/api/stock","status":"500","requests":"2"}]}
+{"path":"/old-sale","status":"404","requests":"18"}]}
 END
     ;;
 "sql query "*) echo '{"data":[{"requests":"9640","errors":"431"}]}' ;;

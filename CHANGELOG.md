@@ -12,8 +12,8 @@
 ### New
 
 - **A deck for a website behind Cloudflare**: `consolier deck new edge --template
-  cloudflare`. Its traffic, errors and DNS records on one screen, and a key that
-  clears the cache after asking. It uses Cloudflare's `cf` command and your login.
+  cloudflare`. It shows the traffic, the errors and the DNS records, and has a key
+  that clears the cache after asking. It uses Cloudflare's `cf` command and your login.
 - **`consolier validate` warns about settings that have no effect yet**:
   `keymap`, `theme.base`, `icon`, `capture`, `parallel`, `pty`, `follow`, and the
   `kubernetes` operation `watch`. Decks with them still open and run.

@@ -8,3 +8,4 @@ requires: {commands: [cf]}
 profiles:
   defaults:
     zone: my-zone-id # the id of your domain, from: cf zones list
+    account: "" # only if your login has several: the account id, from the same command

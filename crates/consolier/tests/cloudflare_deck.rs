@@ -15,9 +15,10 @@ fn deck_dir() -> PathBuf {
 }
 
 /// Answers like cf 1.4.0: notes and errors go to stderr, numbers are text.
-/// Writes down what it was asked, one argument per line.
+/// Writes down what it was asked, one argument per line and one file per call,
+/// as a view makes several calls at once.
 const CF: &str = r#"#!/bin/sh
-printf '%s\n' "$@" --- >>"$HOME/asked"
+printf '%s\n' "$@" "account=$CLOUDFLARE_ACCOUNT_ID" >"$HOME/asked/$$"
 fail() { printf '\n{"error":{"kind":"api","message":"%s"}}\n' "$1" >&2; exit 1; }
 [ ! -e "$HOME/fails" ] || { read -r why <"$HOME/fails"; fail "$why"; }
 rows() { if [ -e "$HOME/quiet" ]; then echo '{"data":[]}'; else echo "{\"data\":[$1]}"; fi; }
@@ -49,6 +50,7 @@ impl Copy {
         let home = std::env::temp_dir().join(format!("consolier-cf-deck-test-{id}-{name}"));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::create_dir_all(home.join("asked")).unwrap();
         let copy = Copy(home);
         let cf = copy.0.join("bin/cf");
         std::fs::write(&cf, CF).unwrap();
@@ -68,8 +70,13 @@ impl Copy {
     }
 
     fn consolier(&self, args: &[&str]) -> Output {
+        self.command(args).output().unwrap()
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
         let bin = self.0.join("bin");
-        Command::new(env!("CARGO_BIN_EXE_consolier"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_consolier"));
+        command
             .args(args)
             .current_dir(&self.0)
             .env("HOME", &self.0)
@@ -79,22 +86,32 @@ impl Copy {
             .env("XDG_DATA_HOME", self.0.join("data"))
             .env("XDG_STATE_HOME", self.0.join("state"))
             .env_remove("CONSOLIER_DECK")
-            .stdin(Stdio::null())
-            .output()
-            .unwrap()
+            .env_remove("CLOUDFLARE_ACCOUNT_ID")
+            .stdin(Stdio::null());
+        command
     }
 
-    fn view(&self) -> Value {
-        let out = self.consolier(&["view", "Website", "--deck", "mine"]);
+    fn view(&self, name: &str) -> Value {
+        let out = self.consolier(&["view", name, "--deck", "mine"]);
         serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{out:?}"))
     }
 
     /// The arguments of each call of `cf`.
     fn asked(&self) -> Vec<Vec<String>> {
-        let text = std::fs::read_to_string(self.0.join("asked")).unwrap_or_default();
-        let calls = text.split("---\n").filter(|call| !call.is_empty());
+        let files = std::fs::read_dir(self.0.join("asked")).unwrap();
+        let calls = files.map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap());
         calls
             .map(|call| call.lines().map(String::from).collect())
+            .collect()
+    }
+
+    /// The account of each question about the traffic.
+    fn accounts(&self) -> Vec<String> {
+        let mut asked = self.asked();
+        asked.retain(|call| call[0] == "sql");
+        asked
+            .into_iter()
+            .filter_map(|mut call| call.pop())
             .collect()
     }
 }
@@ -150,7 +167,7 @@ fn built_in_files_are_the_ones_in_the_repository() {
 
 #[test]
 fn view_shows_the_website() {
-    let shown = Copy::new("shows").view();
+    let shown = Copy::new("shows").view("Website");
     let expected = json!({
         "zone": {"name": "shop.example", "status": "active", "paused": false,
                  "dev_mode": false, "plan": "Free Website"},
@@ -158,15 +175,65 @@ fn view_shows_the_website() {
         "traffic": [{"hour": "2026-12-31T09:00:00Z", "requests": 200, "errors": 3,
                      "without_origin": 150, "size": 5000}],
         "failed": [{"status": 502, "path": "/cart", "requests": 3}],
-        "dns": [{"type": "A", "name": "shop.example", "content": "192.0.2.1", "proxied": true}],
     });
     assert_eq!(shown, expected);
 }
 
 #[test]
+fn dns_view_shows_every_record_in_a_table_that_scrolls() {
+    let copy = Copy::new("dns");
+    let record =
+        json!({"type": "A", "name": "shop.example", "content": "192.0.2.1", "proxied": true});
+    assert_eq!(copy.view("DNS"), json!({"dns": [record]}));
+    // cf stops at 100 records without it.
+    let asked = copy.asked().remove(0).join(" ");
+    assert!(asked.contains("--per-page 50000"), "{asked}");
+    // Only the first table of a view scrolls.
+    let deck = consolier::validate_deck(&deck_dir(), None).unwrap().deck;
+    let view = consolier::find_view(&deck, "DNS").expect("the view");
+    assert!(matches!(&view.layout.widget, Some(Widget::Table { from, .. }) if from == "dns"));
+}
+
+#[test]
+fn server_errors_are_the_first_of_the_failed_pages() {
+    let copy = Copy::new("order");
+    copy.view("Website");
+    let asked = copy.asked().into_iter().map(|call| call.join(" "));
+    let failed: Vec<String> = asked
+        .filter(|call| call.contains("GROUP BY path"))
+        .collect();
+    assert_eq!(failed.len(), 1);
+    let order = "ORDER BY server_errors DESC, requests DESC";
+    assert!(failed[0].contains(order), "{failed:?}");
+}
+
+#[test]
+fn account_of_the_deck_or_else_of_the_shell_is_used() {
+    // cf takes an empty one for none, and finds the account itself.
+    let copy = Copy::new("no-account");
+    copy.view("Website");
+    assert_eq!(copy.accounts(), ["account="; 3]);
+
+    let copy = Copy::new("account-of-the-shell");
+    let mut command = copy.command(&["view", "Website", "--deck", "mine"]);
+    command.env("CLOUDFLARE_ACCOUNT_ID", "a2").output().unwrap();
+    assert_eq!(copy.accounts(), ["account=a2"; 3]);
+
+    let copy = Copy::new("account");
+    let file = copy.0.join("mine/deck.yaml");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let empty = r#"account: """#;
+    assert_eq!(text.matches(empty).count(), 1);
+    std::fs::write(file, text.replace(empty, "account: a1")).unwrap();
+    copy.view("Website");
+    assert_eq!(copy.accounts(), ["account=a1"; 3]);
+}
+
+#[test]
 fn every_question_is_about_the_zone_of_the_deck() {
     let copy = Copy::new("zone");
-    copy.view();
+    copy.view("Website");
+    copy.view("DNS");
     let asked = copy.asked();
     assert_eq!(asked.len(), 5, "{asked:?}");
     for call in asked {
@@ -184,7 +251,7 @@ fn every_question_is_about_the_zone_of_the_deck() {
 
 #[test]
 fn website_without_visitors_is_healthy() {
-    let shown = Copy::new("quiet").with("quiet", "").view();
+    let shown = Copy::new("quiet").with("quiet", "").view("Website");
     assert_eq!(shown["last_hour"], json!({"requests": 0, "errors": 0}));
     assert_eq!(shown["traffic"], json!([]));
     assert_eq!(shown["failed"], json!([]));
@@ -210,9 +277,9 @@ fn domain_that_is_paused_or_not_set_up_is_not_active() {
 fn refusal_is_shown_with_its_reason_and_is_not_healthy() {
     let shown = Copy::new("refused")
         .with("fails", "Zone not found: z1\n")
-        .view();
+        .view("Website");
     let sources = shown.as_object().unwrap();
-    assert_eq!(sources.len(), 5);
+    assert_eq!(sources.len(), 4);
     for (name, source) in sources {
         let error = source["error"].as_str().unwrap_or_default();
         assert!(error.contains("Zone not found: z1"), "{name}: {source}");
@@ -237,7 +304,9 @@ fn clearing_the_cache_asks_for_all_of_this_zone() {
     assert!(out.status.success(), "{out:?}");
     let body = r#"{"purge_everything": true}"#;
     let expected = ["cache", "purge", "--zone", "z1", "--body", body, "--force"];
-    assert_eq!(copy.asked(), [expected]);
+    let asked = copy.asked();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0][..7], expected);
 }
 
 #[test]

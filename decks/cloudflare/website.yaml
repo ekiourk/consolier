@@ -3,7 +3,7 @@ doc: How the website is doing, as Cloudflare sees it.
 
 views:
   - name: Website
-    doc: "Traffic and errors of the last day, and the DNS records. x clears the cache."
+    doc: "Traffic and errors of the last day. x clears the cache."
     # Each cf command takes a second or two.
     refresh: 1m
     sources:
@@ -27,6 +27,7 @@ views:
               FORMAT JSON
             - --scope-zone
             - "{{ profile.zone }}"
+          env: &account {CLOUDFLARE_ACCOUNT_ID: "{{ profile.account or env.CLOUDFLARE_ACCOUNT_ID }}"}
         transform: '.json.data[0] | map_values(tonumber)'
       traffic:
         exec:
@@ -45,6 +46,7 @@ views:
               FORMAT JSON
             - --scope-zone
             - "{{ profile.zone }}"
+          env: *account
         transform: |
           [.json.data[] | {
             hour: (.hour | sub(" "; "T") + "Z"),
@@ -60,18 +62,17 @@ views:
             - sql
             - query
             - >-
-              SELECT clientRequestPath AS path, edgeResponseStatus AS status, count() AS requests
+              SELECT clientRequestPath AS path, edgeResponseStatus AS status, count() AS requests,
+              countIf(edgeResponseStatus >= 500) AS server_errors
               FROM events.httpRequests
               WHERE timestamp > NOW() - INTERVAL '24' HOUR AND requestSource = 'eyeball'
               AND edgeResponseStatus >= 400
-              GROUP BY path, status ORDER BY requests DESC LIMIT 20
+              GROUP BY path, status ORDER BY server_errors DESC, requests DESC LIMIT 20
               FORMAT JSON
             - --scope-zone
             - "{{ profile.zone }}"
+          env: *account
         transform: '[.json.data[] | {status: (.status | tonumber), path, requests: (.requests | tonumber)}]'
-      dns:
-        exec: {cmd: [cf, dns, records, list, --zone, "{{ profile.zone }}"]}
-        transform: '[.json[] | {type, name, content, proxied}]'
     layout:
       direction: vertical
       children:
@@ -91,19 +92,28 @@ views:
                 from: traffic
                 columns: [{name: hour, show: age}, requests, errors, without_origin, {name: size, show: size}]
                 highlight: {when: '.errors > 0', style: fail}
-            - widget:
-                type: table
-                from: failed
-                columns: [status, requests, path]
-                highlight: {when: '.status >= 500', style: fail}
-        - size: "9"
-          direction: horizontal
-          children:
-            - size: "70%"
-              widget: {type: table, from: dns, columns: [type, name, content, proxied]}
-            - widget: {type: keyvalue, from: zone}
+            - direction: vertical
+              children:
+                - widget:
+                    type: table
+                    from: failed
+                    columns: [status, requests, path]
+                    highlight: {when: '.status >= 500', style: fail}
+                - size: "7"
+                  widget: {type: keyvalue, from: zone}
     actions:
       - {key: x, run: clear-cache}
+
+  - name: DNS
+    doc: Every DNS record of the domain. Not proxied means that visitors reach the server directly.
+    refresh: 5m
+    sources:
+      dns:
+        # cf stops at 100 records if it is not told otherwise.
+        exec: {cmd: [cf, dns, records, list, --zone, "{{ profile.zone }}", --per-page, "50000"]}
+        transform: '[.json[] | {type, name, content, proxied}]'
+    layout:
+      widget: {type: table, from: dns, columns: [type, name, content, proxied], filter: true}
 
 procedures:
   - name: clear-cache
