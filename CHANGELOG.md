@@ -19,6 +19,9 @@
 
 ### Fixed
 
+- **A command that fails says why.** The error of `exec` has the last line that
+  the command wrote to its error output, not only its exit code. In a view, that
+  was all there was to see.
 - **`ctrl+p` cancels an open question.** It stayed open under the palette, and a
   later key could answer it.
 

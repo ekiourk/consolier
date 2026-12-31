@@ -106,15 +106,19 @@ impl Connector for ExecConnector {
 
         let exit_code = status.code().unwrap_or(-1);
         let parsed: Value = serde_json::from_str(stdout.trim()).unwrap_or(Value::Null);
+        let error = (!status.success()).then(|| {
+            let exited = format!("{:?} exited with {exit_code}", argv[0]);
+            // Whole, as half of a secret would not be masked.
+            let said = stderr.lines().rfind(|line| !line.trim().is_empty());
+            said.map_or(exited.clone(), |line| format!("{exited}: {line}"))
+        });
         Ok(json!({
             "success": status.success(),
             "exit_code": exit_code,
             "stdout": stdout,
             "stderr": stderr,
             "json": parsed,
-            "error": if status.success() { Value::Null } else {
-                Value::String(format!("{:?} exited with {exit_code}", argv[0]))
-            },
+            "error": error,
         }))
     }
 }
