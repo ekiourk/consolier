@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.0.0-rc.7 (2026-12-31)
+
+Changes since 1.0.0-rc.6.
 
 ### Before you upgrade
 
@@ -27,6 +29,12 @@
   was all there was to see.
 - **`ctrl+p` cancels an open question.** It stayed open under the palette, and a
   later key could answer it.
+
+### Known problem
+
+The tests sometimes stop without an error on the macOS machines of our CI. We
+have not found the cause. It has not been seen outside CI, but we have no Mac
+to try it on. If consolier hangs on yours, please open an issue.
 
 ## 1.0.0-rc.6 (2026-12-30)
 
