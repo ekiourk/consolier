@@ -42,7 +42,7 @@ pub struct DeckFile {
     pub requires: Option<Requires>,
     #[serde(default)]
     pub theme: Option<Theme>,
-    /// Global keybinding overrides: action name -> key.
+    /// No effect yet. Global keybinding overrides: action name -> key.
     #[serde(default)]
     pub keymap: IndexMap<String, String>,
 }
@@ -96,7 +96,7 @@ pub enum Connection {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Theme {
-    /// `dark` or `light`.
+    /// No effect yet. `dark` or `light`.
     #[serde(default)]
     pub base: Option<String>,
     /// Token overrides: ok/warn/fail/skip/muted/accent -> colour.
@@ -112,6 +112,7 @@ pub struct Theme {
 pub struct Section {
     /// Menu path; "/" nests: `Storage / Disks`.
     pub section: String,
+    /// No effect yet.
     #[serde(default)]
     pub icon: Option<String>,
     #[serde(default)]
@@ -149,6 +150,7 @@ pub struct Action {
     pub run: String,
     #[serde(default)]
     pub params: IndexMap<String, Value>,
+    /// Ask before running, even if the procedure is not destructive.
     #[serde(default)]
     pub confirm: Option<bool>,
     #[serde(default)]
@@ -271,6 +273,7 @@ pub enum Widget {
     },
     Log {
         from: String,
+        /// No effect yet.
         #[serde(default)]
         follow: bool,
     },
@@ -500,10 +503,10 @@ pub struct Step {
     /// all `for_each` items together.
     #[serde(default)]
     pub timeout: Option<HumanDuration>,
-    /// Stream the call's raw output to the run pane.
+    /// No effect yet: the call's raw output is always streamed to the run pane.
     #[serde(default = "default_true")]
     pub capture: bool,
-    /// Max concurrent `for_each` iterations (default sequential).
+    /// No effect yet: `for_each` runs one item after another.
     #[serde(default)]
     pub parallel: Option<u32>,
 }
@@ -609,6 +612,7 @@ pub struct ExecCall {
     pub stdin: Option<String>,
     #[serde(default)]
     pub sudo: bool,
+    /// No effect yet.
     #[serde(default)]
     pub pty: bool,
 }
@@ -671,6 +675,7 @@ pub struct KubernetesCall {
     /// For `op: exec`.
     #[serde(default)]
     pub cmd: Vec<String>,
+    /// No effect yet.
     #[serde(default)]
     pub follow: bool,
 }
@@ -682,6 +687,7 @@ pub enum K8sOp {
     List,
     Logs,
     Exec,
+    /// Does not work yet: it always fails.
     Watch,
 }
 

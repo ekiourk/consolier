@@ -371,6 +371,7 @@ impl ViewScreen {
                     return Nav::OpenForm {
                         procedure: action.run.clone(),
                         prefill,
+                        confirm: action.confirm.unwrap_or(false),
                     };
                 }
             }

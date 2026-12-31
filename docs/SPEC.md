@@ -63,13 +63,14 @@ tree, and row-aware `actions`.
   values (masking happens only when drawing), so a binding that slices
   a secret — e.g. `.token[0:6]` — will show that piece.
 - widgets: `table` (columns, filter, sort, highlight `{when: jq-over-row,
-  style: token}`), `keyvalue`, `log` (follow), `text`/`markdown`, `gauge`
+  style: token}`), `keyvalue`, `log`, `text`/`markdown`, `gauge`
   (max, label), `sparkline`/`chart` (history N, fed each refresh), `tree`,
   `status` (`assert` jq over the sources object → OK/WARN/FAIL badge),
   `tabs` (`[{name, layout}]`).
 - actions: `{key, run: procedure-name, params: {k: "{{ row.field }}"},
   confirm, doc}`. Pressing the key opens the procedure's form, prefilled from the
-  selected row. The key is one character, and each action of a view needs its
+  selected row. With `confirm: true` it asks before the procedure runs; a
+  `destructive` procedure always asks. The key is one character, and each action of a view needs its
   own. `j`, `k`, `q` and `?` always do what they do in every view, so
   `consolier validate` warns about an action on one of them. An action may take
   `r`, `/`, `s` or `S`. The `?` window shows the first line of `doc`, or of the
@@ -150,7 +151,7 @@ Steps: exactly one connector call (`exec`/`net`/`http`/`kubernetes`/`sql`/
 | `retry: {attempts, every}` + `until` | poll until the jq over the result is truthy |
 | `assert` + `fail` | jq over the context; falsy fails with the templated message |
 | `timeout` | limit for the whole step: all attempts, the waits between them, and all `for_each` items together |
-| `warn_only`, `capture`, `parallel` | as named |
+| `warn_only` | downgrades FAIL/ERROR of this step to WARN |
 
 The run context every jq/template sees: `{params, steps, profile, env}` plus
 `item` (in for_each) and `row` (in view actions). Templates are minijinja:
@@ -168,6 +169,11 @@ That finds misspelled names. Where a value may really be missing, say so:
 A `?` alone gives nothing, not null: `{name, b: .a.b?}` drops the whole object
 when `.a` is missing. The jq half of a `from` binding is the exception: there,
 an error counts as no data.
+
+Some settings are accepted but have no effect yet: `keymap` and `theme.base` in
+`deck.yaml`, a section's `icon`, `capture` and `parallel` of a step, `pty` of
+`exec`, and `follow` of a log or of `kubernetes`. The `kubernetes` operation
+`watch` always fails. `consolier validate` warns about them.
 
 Verdicts: `OK WARN FAIL SKIP ERROR`; a failed step skips the rest;
 `run --section` never aborts and exports Markdown/JSON/JUnit.

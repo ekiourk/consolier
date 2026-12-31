@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Before you upgrade
+
+- **`confirm: true` on a view's action asks before its procedure runs.** It was
+  ignored: only a `destructive` procedure asked, and it still always does.
+
+### New
+
+- **`consolier validate` warns about settings that have no effect yet**:
+  `keymap`, `theme.base`, `icon`, `capture`, `parallel`, `pty`, `follow`, and the
+  `kubernetes` operation `watch`. Decks with them still open and run.
 - **`consolier doctor` lists what this machine misses** of what the deck and its
   procedures require, so that you can install it all at once.
 

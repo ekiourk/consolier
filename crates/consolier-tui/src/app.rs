@@ -123,7 +123,7 @@ impl Palette {
     }
 }
 
-/// A modal confirm for destructive runs.
+/// A modal confirm for runs that need one.
 pub struct Confirm {
     pub message: String,
     pub procedure: String,
@@ -212,16 +212,22 @@ impl App {
         }
     }
 
-    pub fn open_form(&mut self, procedure: &str, prefill: &IndexMap<String, String>) {
+    /// With `confirm`, it asks before it runs even if it is not destructive.
+    pub fn open_form(
+        &mut self,
+        procedure: &str,
+        prefill: &IndexMap<String, String>,
+        confirm: bool,
+    ) {
         let Some(p) = self.find_procedure(procedure) else {
             return;
         };
         tracing::debug!(target: "ui", procedure = %p.name, params = p.params.len(), "open form");
         // The form exists to collect and review params; with none to collect,
-        // run straight away (the confirm dialog still guards destructive).
+        // run straight away (the confirm dialog still comes first if needed).
         if p.params.is_empty() {
             let name = p.name.clone();
-            self.request_run(name, serde_json::json!({}), false);
+            self.request_run(name, serde_json::json!({}), confirm);
             return;
         }
         let p = p.clone();
@@ -229,6 +235,7 @@ impl App {
             p.clone(),
             prefill,
             &self.redact,
+            confirm,
         )));
         // Fire the live-choices fetches; results land as AppEvent::Choices.
         for param in &p.params {
@@ -254,21 +261,33 @@ impl App {
         }
     }
 
-    /// Run now, or arm the confirm modal first for destructive procedures.
-    pub fn request_run(&mut self, procedure: String, params: Value, confirmed: bool) {
+    /// Run now, or arm the confirm modal first: for a destructive procedure,
+    /// and with `confirm`.
+    pub fn request_run(&mut self, procedure: String, params: Value, confirm: bool) {
         let Some(p) = self.find_procedure(&procedure) else {
             return;
         };
-        if p.destructive && !confirmed {
-            tracing::debug!(target: "ui", procedure = %procedure, "confirm armed (destructive)");
-            self.confirm = Some(Confirm {
-                message: format!("Run destructive procedure {procedure}?"),
-                procedure,
-                params,
-            });
+        if !p.destructive && !confirm {
+            self.run_now(&procedure, params);
             return;
         }
-        let p = p.clone();
+        let what = if p.destructive {
+            "destructive procedure "
+        } else {
+            ""
+        };
+        tracing::debug!(target: "ui", procedure = %procedure, destructive = p.destructive, "confirm armed");
+        self.confirm = Some(Confirm {
+            message: format!("Run {what}{procedure}?"),
+            procedure,
+            params,
+        });
+    }
+
+    fn run_now(&mut self, procedure: &str, params: Value) {
+        let Some(p) = self.find_procedure(procedure).cloned() else {
+            return;
+        };
         let (run, cancel) = self.new_run();
         let id = run.id;
         let redact = self.redact.clone().with_secret_params(&p, &params);
@@ -570,7 +589,7 @@ impl App {
                     match choice {
                         Some(PaletteItem::View { name, .. }) => self.open_view(&name),
                         Some(PaletteItem::Procedure { name, .. }) => {
-                            self.open_form(&name, &Default::default())
+                            self.open_form(&name, &Default::default(), false)
                         }
                         None => {}
                     }
@@ -593,7 +612,7 @@ impl App {
         if let Some(confirm) = self.confirm.take() {
             match key.code {
                 KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
-                    self.request_run(confirm.procedure.clone(), confirm.params.clone(), true);
+                    self.run_now(&confirm.procedure, confirm.params);
                 }
                 _ => {}
             }
@@ -633,8 +652,16 @@ impl App {
                 }
             }
             Nav::OpenView(name) => self.open_view(&name),
-            Nav::OpenForm { procedure, prefill } => self.open_form(&procedure, &prefill),
-            Nav::Run { procedure, params } => self.request_run(procedure, params, false),
+            Nav::OpenForm {
+                procedure,
+                prefill,
+                confirm,
+            } => self.open_form(&procedure, &prefill, confirm),
+            Nav::Run {
+                procedure,
+                params,
+                confirm,
+            } => self.request_run(procedure, params, confirm),
             Nav::RunSection(section) => self.request_run_section(section),
             Nav::OpenPalette => {
                 self.palette = Some(Palette {
@@ -671,10 +698,12 @@ pub enum Nav {
     OpenForm {
         procedure: String,
         prefill: IndexMap<String, String>,
+        confirm: bool,
     },
     Run {
         procedure: String,
         params: Value,
+        confirm: bool,
     },
     RunSection(String),
     OpenPalette,
@@ -805,7 +834,7 @@ mod tests {
 
     impl Tui {
         fn run(&mut self, procedure: &str) {
-            self.app.open_form(procedure, &Default::default());
+            self.app.open_form(procedure, &Default::default(), false);
         }
 
         fn press(&mut self, code: KeyCode) {

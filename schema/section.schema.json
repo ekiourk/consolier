@@ -12,6 +12,7 @@
       "default": null
     },
     "icon": {
+      "description": "No effect yet.",
       "type": [
         "string",
         "null"
@@ -47,6 +48,7 @@
       "type": "object",
       "properties": {
         "confirm": {
+          "description": "Ask before running, even if the procedure is not destructive.",
           "type": [
             "boolean",
             "null"
@@ -230,6 +232,7 @@
           "default": {}
         },
         "pty": {
+          "description": "No effect yet.",
           "type": "boolean",
           "default": false
         },
@@ -335,13 +338,21 @@
       ]
     },
     "K8sOp": {
-      "type": "string",
-      "enum": [
-        "get",
-        "list",
-        "logs",
-        "exec",
-        "watch"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "get",
+            "list",
+            "logs",
+            "exec"
+          ]
+        },
+        {
+          "description": "Does not work yet: it always fails.",
+          "type": "string",
+          "const": "watch"
+        }
       ]
     },
     "KubernetesCall": {
@@ -377,6 +388,7 @@
           "default": null
         },
         "follow": {
+          "description": "No effect yet.",
           "type": "boolean",
           "default": false
         },
@@ -825,7 +837,7 @@
           "default": null
         },
         "capture": {
-          "description": "Stream the call's raw output to the run pane.",
+          "description": "No effect yet: the call's raw output is always streamed to the run pane.",
           "type": "boolean",
           "default": true
         },
@@ -915,7 +927,7 @@
           "default": null
         },
         "parallel": {
-          "description": "Max concurrent `for_each` iterations (default sequential).",
+          "description": "No effect yet: `for_each` runs one item after another.",
           "type": [
             "integer",
             "null"
@@ -1126,6 +1138,7 @@
           "type": "object",
           "properties": {
             "follow": {
+              "description": "No effect yet.",
               "type": "boolean",
               "default": false
             },

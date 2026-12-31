@@ -373,7 +373,7 @@ fn cut_values_of_a_form_open_in_full() {
     });
     let procedure = serde_json::from_value(procedure).unwrap();
     let redact = Redactor::new(Vec::<String>::new());
-    let form = FormScreen::new(procedure, &Default::default(), &redact);
+    let form = FormScreen::new(procedure, &Default::default(), &redact, false);
     let mut app = showing(Screen::Form(form));
     for width in [60, 80, 160] {
         let wanted = [LONG, "https://a.example/x"];
@@ -438,7 +438,7 @@ fn tab_in_the_help_of_a_form_does_not_join_its_words() {
     });
     let procedure = serde_json::from_value(procedure).unwrap();
     let redact = Redactor::new(Vec::<String>::new());
-    let form = FormScreen::new(procedure, &Default::default(), &redact);
+    let form = FormScreen::new(procedure, &Default::default(), &redact, false);
     let mut app = showing(Screen::Form(form));
     assert_eq!(addresses(&mut app, 80, 14), ["https://a.example/x"]);
 }

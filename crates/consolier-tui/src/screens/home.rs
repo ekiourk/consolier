@@ -130,6 +130,7 @@ impl HomeScreen {
                 Some(Entry::Procedure { name, .. }) => Nav::OpenForm {
                     procedure: name.clone(),
                     prefill: Default::default(),
+                    confirm: false,
                 },
                 _ => Nav::None,
             },

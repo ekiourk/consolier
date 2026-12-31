@@ -87,7 +87,7 @@ fn view() -> App {
 fn form() -> App {
     let mut app = app();
     let procedure = app.find_procedure("restart-unit").unwrap().clone();
-    let form = FormScreen::new(procedure, &Default::default(), &Redactor::default());
+    let form = FormScreen::new(procedure, &Default::default(), &Redactor::default(), false);
     app.screens.push(Screen::Form(form));
     app
 }
@@ -538,7 +538,7 @@ fn secret_form() -> App {
         "params": [{"name": "token", "type": "secret", "required": true, "default": "abc"}],
     });
     let procedure = serde_json::from_value(procedure).unwrap();
-    let form = FormScreen::new(procedure, &Default::default(), &Redactor::default());
+    let form = FormScreen::new(procedure, &Default::default(), &Redactor::default(), false);
     app.screens.push(Screen::Form(form));
     app
 }
